@@ -1,0 +1,48 @@
+{
+  "modes": [
+    {
+      "id": "buy",
+      "label": "Before you buy",
+      "items": [
+        {"id":"buy-anchor","text":"I compared the price with at least two independent sources, ignoring any 'was' price.","guards":"Anchoring","weight":2},
+        {"id":"buy-wait","text":"I am not rushing because of a timer, 'only a few left', or a limited-time label.","guards":"Scarcity Bias","weight":2},
+        {"id":"buy-need","text":"I decided what I needed before looking at the tiers or bundles.","guards":"Decoy Effect","weight":1},
+        {"id":"buy-year","text":"I converted any monthly or weekly price into a yearly total.","guards":"Framing Effect","weight":1},
+        {"id":"buy-against","text":"I searched for complaints and drawbacks, not just positive reviews.","guards":"Confirmation Bias","weight":2},
+        {"id":"buy-popular","text":"My choice rests on independent evidence, not just popularity or a sleek design.","guards":"Bandwagon Effect","weight":1},
+        {"id":"buy-sleep","text":"For a big purchase, I am willing to sleep on it for 24 hours.","guards":"Present Bias","weight":1}
+      ]
+    },
+    {
+      "id": "sign",
+      "label": "Before you sign",
+      "items": [
+        {"id":"sign-total","text":"I know the total cost over the full term, including fees and renewals.","guards":"Framing Effect","weight":2},
+        {"id":"sign-exit","text":"I know how to cancel and what it costs to leave.","guards":"Status Quo Bias","weight":2},
+        {"id":"sign-first","text":"I checked whether the first number offered is reasonable against market data.","guards":"Anchoring","weight":2},
+        {"id":"sign-reframe","text":"I reread the key terms worded the opposite way (losses instead of savings, and vice versa).","guards":"Framing Effect","weight":1},
+        {"id":"sign-pressure","text":"I am not signing because of deadline pressure or fear of missing out.","guards":"Scarcity Bias","weight":2},
+        {"id":"sign-second","text":"Someone I trust who disagrees has looked at it, or I played devil's advocate myself.","guards":"Confirmation Bias","weight":1},
+        {"id":"sign-future","text":"I considered what happens if things go worse than planned.","guards":"Optimism Bias","weight":1}
+      ]
+    },
+    {
+      "id": "invest",
+      "label": "Before you invest",
+      "items": [
+        {"id":"inv-base","text":"I checked the base rate: how often investments like this succeed.","guards":"Base-Rate Neglect","weight":2},
+        {"id":"inv-survivors","text":"I looked for the failures, not just the success stories.","guards":"Survivorship Bias","weight":2},
+        {"id":"inv-today","text":"If I already own it, I judged it on today's prospects, not my purchase price.","guards":"Loss Aversion","weight":2},
+        {"id":"inv-sunk","text":"I am not adding money just because I already put a lot in.","guards":"Sunk Cost Fallacy","weight":2},
+        {"id":"inv-hype","text":"My interest is not driven by recent headlines, hype, or what friends are buying.","guards":"Availability Heuristic","weight":1},
+        {"id":"inv-bear","text":"I read the strongest argument against this investment.","guards":"Confirmation Bias","weight":2},
+        {"id":"inv-afford","text":"I could absorb a loss without changing my essential plans.","guards":"Loss Aversion","weight":1}
+      ]
+    }
+  ],
+  "thresholds": [
+    {"min": 85, "label": "Ready to decide", "tone": "good"},
+    {"min": 60, "label": "Almost there: review the unchecked items", "tone": "warn"},
+    {"min": 0, "label": "Pause: several bias checks are still open", "tone": "bad"}
+  ]
+}
