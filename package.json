@@ -1,0 +1,24 @@
+{
+  "name": "bias-arena",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Interactive cognitive-bias lab with everyday decision scenarios, a personal bias profile chart, a bias field guide, and a pre-decision debiasing checklist.",
+  "license": "MIT",
+  "type": "module",
+  "homepage": "https://clayfolks.github.io/bias-arena/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ClayFolks/bias-arena.git"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node api/server.js",
+    "sync": "node scripts/sync-data.mjs",
+    "test": "node --test \"tests/**/*.test.mjs\""
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
