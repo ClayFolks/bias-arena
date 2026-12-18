@@ -1,11 +1,12 @@
 /* Bias Arena service worker: app shell cache-first, JSON data network-first. */
-const VERSION = "bias-arena-v1";
+const VERSION = "bias-arena-v2";
 const SHELL = [
   "./",
   "index.html",
   "css/styles.css",
   "js/score.js",
   "js/app.js",
+  "js/pro-gate.js",
   "data/scenarios.json",
   "data/biases.json",
   "data/checklists.json",

@@ -12,6 +12,31 @@ import {
   summaryText,
 } from "./score.js";
 
+/* ---------- Free vs Pro ----------
+ * Free: 6 of 24 arena scenarios (about 25%) with bias reveal, the first 5 of 18 field-guide biases, running score.
+ * Pro (license key): the other 18 scenarios, Bias Profile radar and family breakdown, decision history,
+ * the other 13 field-guide entries, all 3 debiasing checklists with readiness gauge, and custom reminders.
+ */
+const FREE_SCENARIO_COUNT = 6;
+const FREE_GUIDE_COUNT = 5;
+const gate = window.ClayFolksGate;
+let pro = null;
+function isPro() { return !!(pro && pro.isUnlocked()); }
+function unlock(feature) { if (pro) pro.requirePro(feature); }
+function scenarioLocked(id) {
+  if (isPro()) return false;
+  const i = state.scenarios.findIndex((s) => s.id === id);
+  return i >= FREE_SCENARIO_COUNT;
+}
+function guideLocked(id) {
+  if (isPro()) return false;
+  return state.biases.findIndex((b) => b.id === id) >= FREE_GUIDE_COUNT;
+}
+function firstFreeScenario() {
+  const free = state.scenarios.slice(0, FREE_SCENARIO_COUNT);
+  return free.find((s) => state.answers[s.id] === undefined) || free[0] || null;
+}
+
 const STORE = {
   answers: "bias-arena:answers",
   checks: "bias-arena:checks",
@@ -98,6 +123,10 @@ const scenarioById = (id) => state.scenarios.find((s) => s.id === id);
 
 /* ---------------- Tabs ---------------- */
 function showTab(tab) {
+  if (!isPro() && (tab === "profile" || tab === "checklist")) {
+    unlock(tab === "profile" ? "Your personal Bias Profile" : "Debiasing checklists and reminders");
+    return;
+  }
   document.querySelectorAll(".nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + tab));
   if (tab === "profile") renderProfile();
@@ -128,7 +157,9 @@ function renderRounds() {
       }
       if (s.id === state.currentId) cls += " current";
       if (state.category !== "ALL" && s.category !== state.category) cls += " filtered-out";
-      return `<button type="button" class="round-btn${cls}" data-scenario="${esc(s.id)}" title="${esc(s.title)}" aria-label="Scenario ${i + 1}: ${esc(s.title)}">${i + 1}</button>`;
+      const locked = scenarioLocked(s.id);
+      if (locked) cls += " cf-locked-item";
+      return `<button type="button" class="round-btn${cls}" data-scenario="${esc(s.id)}"${locked ? ' data-cf-locked="1" data-cf-feature="More arena scenarios"' : ""} title="${esc(locked ? "Pro scenario" : s.title)}" aria-label="Scenario ${i + 1}${locked ? " (Pro)" : ": " + esc(s.title)}">${locked ? "🔒" : i + 1}</button>`;
     })
     .join("");
 }
@@ -146,7 +177,11 @@ function renderScoreStrip() {
 }
 
 function renderScenario() {
-  const s = scenarioById(state.currentId) || state.scenarios[0];
+  let s = scenarioById(state.currentId) || state.scenarios[0];
+  if (s && scenarioLocked(s.id)) {
+    const f = firstFreeScenario();
+    if (f) { s = f; state.currentId = f.id; }
+  }
   if (!s) return;
   state.currentId = s.id;
   const idx = state.scenarios.indexOf(s) + 1;
@@ -214,6 +249,15 @@ function renderScenario() {
 
   renderRounds();
   renderScoreStrip();
+  if (!isPro() && gate) {
+    const card = $("#scenario-card");
+    if (card && !card.querySelector(":scope > .cf-free-note")) {
+      const note = document.createElement("p");
+      note.className = "cf-free-note cf-lock-note";
+      note.innerHTML = `Free includes ${FREE_SCENARIO_COUNT} of ${state.scenarios.length} scenarios. <span data-cf-locked="1" data-cf-feature="More arena scenarios" role="button" tabindex="0" style="cursor:pointer">Unlock the other ${state.scenarios.length - FREE_SCENARIO_COUNT} ${gate.pill}</span>`;
+      card.appendChild(note);
+    }
+  }
 }
 
 function chooseOption(optionId) {
@@ -225,8 +269,11 @@ function chooseOption(optionId) {
 }
 
 function goNext() {
-  const next = nextScenario(state.scenarios, state.answers, state.category, state.currentId);
+  const pool = isPro() ? state.scenarios : state.scenarios.slice(0, FREE_SCENARIO_COUNT);
+  const next = nextScenario(pool, state.answers, state.category, state.currentId);
+  if (next && scenarioLocked(next.id)) { unlock("More arena scenarios"); return; }
   if (next) state.currentId = next.id;
+  else if (!isPro()) { unlock("More arena scenarios"); return; }
   renderScenario();
   $("#scenario-card").scrollIntoView({ behavior: "smooth", block: "start" });
 }
@@ -376,6 +423,15 @@ function renderGuide() {
   $("#guide-grid").innerHTML = list
     .map((b) => {
       const count = state.scenarios.filter((s) => s.biasId === b.id).length;
+      if (guideLocked(b.id)) {
+        return `<article class="card bias-card cf-locked-item" id="bias-${esc(b.id)}" data-cf-locked="1" data-cf-feature="The full bias field guide" role="button" tabindex="0">
+        <div class="bias-head">
+          <div><h3 class="bias-name">${esc(b.name)} ${gate.pill}</h3><p class="bias-tagline">${esc(b.tagline)}</p></div>
+          <span class="tag">${esc(b.family)}</span>
+        </div>
+        <p class="bias-def muted">This field-guide entry is part of Pro. Unlock Pro to read the definition, real-world examples, quick tells and counter-questions.</p>
+      </article>`;
+      }
       return `<article class="card bias-card" id="bias-${esc(b.id)}">
         <div class="bias-head">
           <div><h3 class="bias-name">${esc(b.name)}</h3><p class="bias-tagline">${esc(b.tagline)}</p></div>
@@ -449,8 +505,16 @@ function renderReminders() {
 /* ---------------- Events ---------------- */
 function bindEvents() {
   document.addEventListener("click", (e) => {
+    const lockedEl = e.target.closest && e.target.closest("[data-cf-locked]");
+    if (lockedEl && !isPro()) {
+      e.preventDefault();
+      e.stopPropagation();
+      unlock(lockedEl.getAttribute("data-cf-feature") || "This");
+      return;
+    }
     const t = e.target.closest("button");
     if (!t) return;
+    if (t.dataset.scenario && scenarioLocked(t.dataset.scenario)) return unlock("More arena scenarios");
     if (t.classList.contains("nav-tab")) return showTab(t.dataset.tab);
     if (t.dataset.goto) return showTab(t.dataset.goto);
     if (t.dataset.category) {
@@ -476,6 +540,7 @@ function bindEvents() {
       return renderScenario();
     }
     if (t.dataset.action === "guide") {
+      if (guideLocked(t.dataset.bias)) return unlock("The full bias field guide");
       state.guideQuery = "";
       state.guideFamily = "ALL";
       $("#guide-search").value = "";
@@ -504,6 +569,7 @@ function bindEvents() {
     if (t.dataset.practice) {
       const s = state.scenarios.find((x) => x.biasId === t.dataset.practice);
       if (!s) return;
+      if (scenarioLocked(s.id)) return unlock("More arena scenarios");
       delete state.answers[s.id];
       save(STORE.answers, state.answers);
       state.category = "ALL";
@@ -601,7 +667,41 @@ function applySampleProgress() {
   }
 }
 
+function showTabFree(tab) {
+  document.querySelectorAll(".nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + tab));
+}
+
+function decorateTabs() {
+
+  document.querySelectorAll(".nav-tab").forEach((b) => {
+    if (gate) gate.markTab(b, !isPro() && (b.dataset.tab === "profile" || b.dataset.tab === "checklist"));
+  });
+}
+
 async function init() {
+  if (window.ClayFolksPro && window.ClayFolksProConfig) {
+    const cfg = window.ClayFolksProConfig;
+    pro = window.ClayFolksPro.init({
+      app: cfg.slug, buyAppUrl: cfg.buyAppUrl, buyAllUrl: cfg.buyAllUrl,
+      freeLabel: "Free · 6 of 24 scenarios",
+      onChange: function () {
+        decorateTabs();
+        if (!state.scenarios.length) return;
+        renderCategoryChips();
+        renderScenario();
+        renderGuide();
+        const active = document.querySelector(".nav-tab.active");
+        if (!isPro() && active && (active.dataset.tab === "profile" || active.dataset.tab === "checklist")) showTabFree("arena");
+        else if (active && active.dataset.tab === "profile") renderProfile();
+      }
+    });
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const el = e.target.closest && e.target.closest('[data-cf-locked][role="button"]');
+    if (el && !isPro()) { e.preventDefault(); unlock(el.getAttribute("data-cf-feature") || "This"); }
+  });
   bindEvents();
   try {
     const data = await loadAll();
@@ -628,7 +728,11 @@ async function init() {
   renderCategoryChips();
   renderScenario();
   renderGuide();
-  if (tab && ["arena", "profile", "guide", "checklist"].includes(tab)) showTab(tab);
+  decorateTabs();
+  if (tab && ["arena", "profile", "guide", "checklist"].includes(tab)) {
+    if (!isPro() && (tab === "profile" || tab === "checklist")) showTabFree("arena");
+    else showTab(tab);
+  }
 
   if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
     navigator.serviceWorker.register("sw.js").catch(() => {});

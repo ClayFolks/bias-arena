@@ -4,6 +4,31 @@ An interactive cognitive-bias and decision-making lab. Play through short, reali
 
 **Live Demo:** [https://clayfolks.github.io/bias-arena/](https://clayfolks.github.io/bias-arena/)
 
+## Free vs. Pro
+
+The web app is free for its core features (about 25% of the features). A one-time license key unlocks the rest.
+
+**Free for everyone:**
+
+- 6 of 24 Decision Arena scenarios, with the bias reveal and explanation
+- Field guide: the first 5 of 18 biases
+- Running score
+
+**Pro unlocks:**
+
+- The other 18 scenarios
+- Personal Bias Profile radar chart and family breakdown
+- Decision history
+- The other 13 field-guide entries
+- All 3 debiasing checklists with readiness gauge
+- Custom reminders
+
+- [$4.99 App Pro License](https://payhip.com/b/sPzZD)
+- [$19.99 ClayFolks All-Access Pass (All 12 Apps)](https://payhip.com/b/DQT94)
+
+To activate, click **Unlock Pro** in the app and paste the license key from your Payhip download PDF.
+The key is checked on your device, and Pro stays unlocked in that browser until you click **Clear / Lock**.
+
 ## Key Features
 
 - **Decision Arena:** 24 crisp scenarios across Money & Investing, Shopping & Deals, News & Stats, Work & Career, and Everyday Choices. After you choose, the reveal names the bias, explains why our brains fall for it, shows the math or logic behind the trap, and gives a one-sentence debiasing rule. A round grid tracks open, resisted, and nudged scenarios.
