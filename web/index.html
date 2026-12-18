@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <!-- Made by Farbod Yekta. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e1b4b">
+  <meta name="description" content="Interactive cognitive-bias lab with everyday decision scenarios, a personal bias profile chart, a bias field guide, and a pre-decision debiasing checklist.">
+  <title>Bias Arena — Cognitive Bias &amp; Decision-Making Lab</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <img src="icons/icon.svg" alt="" class="brand-icon" width="40" height="40">
+        <div>
+          <h1 class="brand-title">Bias Arena</h1>
+          <p class="brand-sub">Make the gut call. Then see which bias nudged you.</p>
+        </div>
+      </div>
+      <div class="header-cluster">
+        <span id="data-badge" class="data-badge" title="Where the scenarios and field guide are loaded from">Loading data…</span>
+        <span id="progress-badge" class="progress-badge">0 / 24 played</span>
+      </div>
+    </div>
+    <nav class="container nav-tabs" aria-label="Main sections">
+      <button class="nav-tab active" data-tab="arena" type="button">Decision Arena</button>
+      <button class="nav-tab" data-tab="profile" type="button">Bias Profile</button>
+      <button class="nav-tab" data-tab="guide" type="button">Field Guide <span class="pill-count" id="guide-count-pill">18</span></button>
+      <button class="nav-tab" data-tab="checklist" type="button">Debias Checklist</button>
+    </nav>
+  </header>
+
+  <main class="container main-content">
+    <!-- VIEW 1: DECISION ARENA -->
+    <section id="view-arena" class="view active">
+      <div class="arena-toolbar card">
+        <div class="chip-row" id="category-chips" role="group" aria-label="Filter scenarios by category"></div>
+        <div class="arena-progress">
+          <div class="progress-track"><div class="progress-fill" id="arena-progress-fill"></div></div>
+          <span class="progress-label num" id="arena-progress-label">0 of 24 completed</span>
+        </div>
+      </div>
+
+      <div class="arena-layout">
+        <section class="card scenario-card" id="scenario-card" aria-live="polite"></section>
+        <aside class="arena-side">
+          <section class="card side-card">
+            <h2 class="side-title">Your rounds</h2>
+            <div class="round-grid" id="round-grid"></div>
+            <div class="legend-row">
+              <span><i class="dot dot-open"></i>Open</span>
+              <span><i class="dot dot-good"></i>Resisted</span>
+              <span><i class="dot dot-bad"></i>Nudged</span>
+            </div>
+          </section>
+          <section class="card side-card">
+            <h2 class="side-title">Running score</h2>
+            <div class="score-strip" id="score-strip"></div>
+            <button class="btn-secondary btn-block" type="button" data-goto="profile">View Bias Profile →</button>
+          </section>
+        </aside>
+      </div>
+    </section>
+
+    <!-- VIEW 2: BIAS PROFILE -->
+    <section id="view-profile" class="view">
+      <div class="profile-layout">
+        <section class="card chart-card">
+          <div class="card-head-row">
+            <div>
+              <h2 class="section-title">Resistance by bias family</h2>
+              <p class="section-sub">Share of decisions where you resisted the nudge, across 8 bias families</p>
+            </div>
+          </div>
+          <div id="radar-wrap" class="svg-wrap"></div>
+          <div class="chart-legend">
+            <span><i class="swatch swatch-resist"></i>Resistance</span>
+            <span><i class="swatch swatch-ring"></i>Not yet tested</span>
+          </div>
+        </section>
+
+        <div class="profile-side">
+          <section class="card summary-card" id="summary-card"></section>
+          <section class="card">
+            <h2 class="section-title">Family breakdown</h2>
+            <div id="family-bars" class="family-bars"></div>
+          </section>
+        </div>
+      </div>
+
+      <section class="card">
+        <div class="card-head-row">
+          <div>
+            <h2 class="section-title">Decision history</h2>
+            <p class="section-sub">Replay any scenario to see whether a second look changes your call</p>
+          </div>
+          <button id="reset-profile-btn" class="btn-danger-ghost btn-sm" type="button">Reset profile</button>
+        </div>
+        <div id="history-list" class="history-list"></div>
+      </section>
+    </section>
+
+    <!-- VIEW 3: FIELD GUIDE -->
+    <section id="view-guide" class="view">
+      <section class="card guide-controls">
+        <input id="guide-search" type="search" placeholder="Search biases, examples, or cues (e.g. anchor, discount, headline)…" aria-label="Search the field guide">
+        <div class="chip-row" id="family-chips" role="group" aria-label="Filter by bias family"></div>
+        <p class="section-sub" id="guide-summary"></p>
+      </section>
+      <div class="guide-grid" id="guide-grid"></div>
+    </section>
+
+    <!-- VIEW 4: DEBIAS CHECKLIST -->
+    <section id="view-checklist" class="view">
+      <div class="checklist-layout">
+        <section class="card checklist-card">
+          <div class="segmented" id="mode-switch" role="group" aria-label="Checklist type"></div>
+          <div id="checklist-items" class="checklist-items"></div>
+          <button id="clear-checks-btn" class="btn-ghost-dark btn-sm" type="button">Uncheck all</button>
+        </section>
+
+        <div class="checklist-side">
+          <section class="card readiness-card" id="readiness-card"></section>
+          <section class="card reminders-card">
+            <h2 class="section-title">My reminders</h2>
+            <p class="section-sub">Personal rules you want to remember before deciding. Saved in this browser.</p>
+            <form id="reminder-form" class="reminder-form">
+              <input id="reminder-input" type="text" maxlength="120" placeholder="e.g. Ask what I'd pay if I never saw the sale tag" aria-label="New reminder">
+              <button class="btn-primary" type="submit">Add</button>
+            </form>
+            <ul id="reminder-list" class="reminder-list"></ul>
+          </section>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>Bias Arena · ClayFolks · MIT License</span>
+      <span>Scenarios are educational illustrations, not financial, medical, or legal advice.</span>
+    </div>
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
