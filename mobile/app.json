@@ -1,0 +1,30 @@
+{
+  "expo": {
+    "name": "Bias Arena",
+    "slug": "bias-arena",
+    "version": "1.0.0",
+    "description": "Interactive cognitive-bias lab with everyday decision scenarios, a personal bias profile, a bias field guide, and a debiasing checklist. Made by Farbod Yekta.",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#1e1b4b"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.clayfolks.biasarena"
+    },
+    "android": {
+      "package": "com.clayfolks.biasarena",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#1e1b4b"
+      }
+    },
+    "web": {
+      "favicon": "./assets/icon.png"
+    }
+  }
+}
