@@ -25,6 +25,8 @@
       <div class="header-cluster">
         <span id="data-badge" class="data-badge" title="Where the scenarios and field guide are loaded from">Loading data…</span>
         <span id="progress-badge" class="progress-badge">0 / 24 played</span>
+        <button id="rapid-toggle" class="btn-ghost-top" type="button" aria-pressed="false" title="Toggle 15-second Rapid-Fire Challenge">⚡ Rapid-Fire: Off</button>
+        <button id="theme-toggle" class="btn-ghost-top" type="button" title="Toggle light / dark theme" aria-label="Toggle theme">◐</button>
       </div>
     </div>
     <nav class="container nav-tabs" aria-label="Main sections">
@@ -47,6 +49,7 @@
       </div>
 
       <div class="arena-layout">
+        <div id="rapid-bar" class="rapid-bar" hidden><div class="rapid-meta"><span>⚡ Rapid-Fire Mode</span><strong id="rapid-clock" class="num">15s</strong></div><div class="rapid-track"><div id="rapid-fill" class="rapid-fill"></div></div></div>
         <section class="card scenario-card" id="scenario-card" aria-live="polite"></section>
         <aside class="arena-side">
           <section class="card side-card">
@@ -99,7 +102,7 @@
             <h2 class="section-title">Decision history</h2>
             <p class="section-sub">Replay any scenario to see whether a second look changes your call</p>
           </div>
-          <button id="reset-profile-btn" class="btn-danger-ghost btn-sm" type="button">Reset profile</button>
+          <div class="export-row"><button id="copy-profile-btn" class="btn-ghost-dark btn-sm" type="button">Copy Summary</button><button id="export-profile-btn" class="btn-ghost-dark btn-sm" type="button">Export JSON</button><button id="reset-profile-btn" class="btn-danger-ghost btn-sm" type="button">Reset profile</button></div>
         </div>
         <div id="history-list" class="history-list"></div>
       </section>

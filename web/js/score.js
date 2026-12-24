@@ -180,3 +180,26 @@ export function radarPoints(values, cx, cy, radius) {
     return [Math.round((cx + r * Math.cos(angle)) * 100) / 100, Math.round((cy + r * Math.sin(angle)) * 100) / 100];
   });
 }
+
+export function computeStreakStats(answers, scenarios, biases) {
+  let current = 0;
+  let best = 0;
+  let resisted = 0;
+  let answered = 0;
+  for (const s of scenarios || []) {
+    const optId = answers && answers[s.id];
+    if (!optId) continue;
+    const ev = evaluateChoice(s, optId, biases);
+    if (!ev) continue;
+    answered++;
+    if (ev.resisted) {
+      resisted++;
+      current++;
+      if (current > best) best = current;
+    } else {
+      current = 0;
+    }
+  }
+  const accuracy = answered ? Math.round((resisted / answered) * 100) : 0;
+  return { answered, resisted, currentStreak: current, bestStreak: best, accuracy };
+}

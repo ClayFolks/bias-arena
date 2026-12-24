@@ -740,3 +740,83 @@ async function init() {
 }
 
 init();
+
+// ---------- v2 Rapid-Fire, Streak, Export & Theme ----------
+let rapidMode = false;
+let rapidTimer = null;
+let rapidSec = 15;
+
+function stopRapidTimer() {
+  if (rapidTimer) { clearInterval(rapidTimer); rapidTimer = null; }
+}
+
+function startRapidTimer() {
+  stopRapidTimer();
+  const bar = document.getElementById("rapid-bar");
+  const clock = document.getElementById("rapid-clock");
+  const fill = document.getElementById("rapid-fill");
+  if (!rapidMode || !bar) { if (bar) bar.hidden = true; return; }
+  bar.hidden = false;
+  rapidSec = 15;
+  if (clock) clock.textContent = rapidSec + "s";
+  if (fill) fill.style.width = "100%";
+  rapidTimer = setInterval(() => {
+    rapidSec = Math.max(0, rapidSec - 1);
+    if (clock) clock.textContent = rapidSec + "s";
+    if (fill) fill.style.width = ((rapidSec / 15) * 100).toFixed(1) + "%";
+    if (rapidSec === 0) {
+      stopRapidTimer();
+      showToast("Time's up! Make your gut call now.");
+    }
+  }, 1000);
+}
+
+(function wireV2Enhancements() {
+  try {
+    const t = localStorage.getItem("ba.theme");
+    if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t);
+  } catch {}
+  const themeBtn = document.getElementById("theme-toggle");
+  if (themeBtn) themeBtn.addEventListener("click", () => {
+    const cur = document.documentElement.getAttribute("data-theme");
+    const next = cur === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    try { localStorage.setItem("ba.theme", next); } catch {}
+    showToast("Theme: " + next);
+  });
+  const rapidBtn = document.getElementById("rapid-toggle");
+  if (rapidBtn) rapidBtn.addEventListener("click", () => {
+    rapidMode = !rapidMode;
+    rapidBtn.setAttribute("aria-pressed", String(rapidMode));
+    rapidBtn.textContent = rapidMode ? "⚡ Rapid-Fire: On (15s)" : "⚡ Rapid-Fire: Off";
+    if (rapidMode) { startRapidTimer(); showToast("Rapid-Fire Challenge active — 15s per round!"); }
+    else { stopRapidTimer(); const b = document.getElementById("rapid-bar"); if (b) b.hidden = true; showToast("Rapid-Fire off"); }
+  });
+  document.addEventListener("click", (e) => {
+    if (rapidMode && e.target.closest && (e.target.closest("[data-next]") || e.target.closest("[data-round]") || e.target.closest(".round-dot"))) {
+      setTimeout(startRapidTimer, 50);
+    }
+    if (rapidMode && e.target.closest && e.target.closest("[data-option]")) {
+      stopRapidTimer();
+    }
+  });
+  const copyBtn = document.getElementById("copy-profile-btn");
+  if (copyBtn) copyBtn.addEventListener("click", async () => {
+    const p = buildProfile(state.answers, state.scenarios, state.biases);
+    const st = computeStreakStats(state.answers, state.scenarios, state.biases);
+    const txt = summaryText(p) + "\nStreak: " + st.currentStreak + " (Best: " + st.bestStreak + ") · Accuracy: " + st.accuracy + "%";
+    try { await navigator.clipboard.writeText(txt); showToast("Copied Bias Profile summary!"); } catch { showToast("Profile summary ready"); }
+  });
+  const expBtn = document.getElementById("export-profile-btn");
+  if (expBtn) expBtn.addEventListener("click", () => {
+    const p = buildProfile(state.answers, state.scenarios, state.biases);
+    const st = computeStreakStats(state.answers, state.scenarios, state.biases);
+    const blob = new Blob([JSON.stringify({ profile: p, streak: st }, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = "bias-arena-profile.json";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast("Exported Bias Profile JSON");
+  });
+})();

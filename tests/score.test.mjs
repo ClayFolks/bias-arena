@@ -11,6 +11,7 @@ import {
   nextScenario,
   profileLevel,
   radarPoints,
+  computeStreakStats,
   scoreChecklist,
   summaryText,
 } from "../web/js/score.js";
@@ -131,4 +132,16 @@ test("mobile shares the identical scoring engine", () => {
     readFileSync(path.join(root, "web/js/score.js"), "utf8")
   );
   assert.equal(FAMILIES.length, 8);
+});
+
+test("computeStreakStats tracks current and best resistance streaks", () => {
+  const answers = {};
+  for (const s of scenarios.slice(0, 3)) {
+    const resistOpt = s.options.find((o) => !o.biased) || s.options[0];
+    answers[s.id] = resistOpt.id;
+  }
+  const st = computeStreakStats(answers, scenarios, biases);
+  assert.equal(st.answered, 3);
+  assert.ok(st.bestStreak >= 1);
+  assert.ok(st.accuracy >= 0 && st.accuracy <= 100);
 });
