@@ -1,5 +1,5 @@
 /* Bias Arena service worker: app shell cache-first, JSON data network-first. */
-const VERSION = "bias-arena-v3-workbench";
+const VERSION = "bias-arena-v4-workbench";
 const SHELL = [
   "./",
   "index.html",

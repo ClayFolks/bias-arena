@@ -191,3 +191,5 @@ dialog.modal td:first-child { width: 180px; }
 #libDetail ul, #libDetail ol { margin: 6px 0 0; padding-left: 20px; }
 #reportPreview h2 { margin-bottom: 6px; }
 .brand { flex-shrink: 0; } .views { min-width: 0; overflow-x: auto; }
+
+@media (max-width: 420px) { .views { gap: 0; } .views button { padding: 0 3px; font-size: 12px; } }
