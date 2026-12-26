@@ -3,7 +3,7 @@
     "name": "Bias Arena",
     "slug": "bias-arena",
     "version": "1.0.0",
-    "description": "Interactive cognitive-bias lab with everyday decision scenarios, a personal bias profile, a bias field guide, and a debiasing checklist. Made by Farbod Yekta.",
+    "description": "Cognitive Bias & Decision Audit Workbench: decision memo analyzer, structured bias checklist, cognitive bias profiles with debiasing protocols, and case studies. Made by Farbod Yekta.",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",

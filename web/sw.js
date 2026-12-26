@@ -1,11 +1,14 @@
 /* Bias Arena service worker: app shell cache-first, JSON data network-first. */
-const VERSION = "bias-arena-v2";
+const VERSION = "bias-arena-v3-workbench";
 const SHELL = [
   "./",
   "index.html",
   "css/styles.css",
   "js/score.js",
   "js/app.js",
+  "js/library.js",
+  "js/cases.js",
+  "js/audit-core.js",
   "js/pro-gate.js",
   "data/scenarios.json",
   "data/biases.json",
@@ -17,9 +20,7 @@ const SHELL = [
 ];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())
-  );
+  event.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (event) => {
@@ -39,24 +40,15 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.endsWith(".json")) {
     event.respondWith(
       fetch(req)
-        .then((res) => {
-          const copy = res.clone();
-          caches.open(VERSION).then((c) => c.put(req, copy));
-          return res;
-        })
+        .then((res) => { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(req, copy)); return res; })
         .catch(() => caches.match(req))
     );
     return;
   }
   event.respondWith(
-    caches.match(req, { ignoreSearch: true }).then((hit) => {
-      return hit || fetch(req).then((res) => {
-        if (res.ok) {
-          const copy = res.clone();
-          caches.open(VERSION).then((c) => c.put(req, copy));
-        }
-        return res;
-      }).catch(() => caches.match("index.html"));
-    })
+    fetch(req).then((res) => {
+      if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(req, copy)); }
+      return res;
+    }).catch(() => caches.match(req, { ignoreSearch: true }).then((hit) => hit || caches.match("index.html")))
   );
 });

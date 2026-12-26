@@ -1,822 +1,448 @@
 // Made by Farbod Yekta.
-// Bias Arena web app: Decision Arena, Bias Profile, Field Guide, and Debias Checklist.
-import {
-  FAMILIES,
-  CATEGORIES,
-  buildProfile,
-  evaluateChoice,
-  filterBiases,
-  nextScenario,
-  radarPoints,
-  scoreChecklist,
-  summaryText,
-} from "./score.js";
+// Bias Arena - Cognitive Bias & Decision Audit Workbench UI.
+import { BIASES, CHECKLIST, CATEGORIES, FREE_BIAS_COUNT, FREE_CHECK_COUNT } from "./library.js";
+import { CASES, FREE_CASE_COUNT, SAMPLE_MEMO } from "./cases.js";
+import { detectSignals, suggestChecklist, scoreChecklist, riskLevel, biasExposure, scoreCase, buildProfile, radarPoints, auditReportMarkdown, auditReportJSON, downloadName } from "./audit-core.js";
 
-/* ---------- Free vs Pro ----------
- * Free: 6 of 24 arena scenarios (about 25%) with bias reveal, the first 5 of 18 field-guide biases, running score.
- * Pro (license key): the other 18 scenarios, Bias Profile radar and family breakdown, decision history,
- * the other 13 field-guide entries, all 3 debiasing checklists with readiness gauge, and custom reminders.
- */
-const FREE_SCENARIO_COUNT = 6;
-const FREE_GUIDE_COUNT = 5;
-const gate = window.ClayFolksGate;
+const STORE = "bias-arena.workbench.v2";
+const FREE_SAVED_AUDITS = 2;
+const VIEWS = ["audit", "library", "cases", "profile", "reports"];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const biasById = new Map(BIASES.map((b) => [b.id, b]));
+
 let pro = null;
-function isPro() { return !!(pro && pro.isUnlocked()); }
-function unlock(feature) { if (pro) pro.requirePro(feature); }
-function scenarioLocked(id) {
-  if (isPro()) return false;
-  const i = state.scenarios.findIndex((s) => s.id === id);
-  return i >= FREE_SCENARIO_COUNT;
-}
-function guideLocked(id) {
-  if (isPro()) return false;
-  return state.biases.findIndex((b) => b.id === id) >= FREE_GUIDE_COUNT;
-}
-function firstFreeScenario() {
-  const free = state.scenarios.slice(0, FREE_SCENARIO_COUNT);
-  return free.find((s) => state.answers[s.id] === undefined) || free[0] || null;
-}
+const isPro = () => !!(pro && pro.isUnlocked());
+function needPro(feature) { if (isPro()) return false; if (pro) pro.requirePro(feature); return true; }
 
-const STORE = {
-  answers: "bias-arena:answers",
-  checks: "bias-arena:checks",
-  reminders: "bias-arena:reminders",
+function load() {
+  try { const v = JSON.parse(localStorage.getItem(STORE) || "null"); if (v && typeof v === "object") return { audits: v.audits || [], cases: v.cases || [], currentId: v.currentId || null }; } catch {}
+  return { audits: [], cases: [], currentId: null };
+}
+function persist() { try { localStorage.setItem(STORE, JSON.stringify(db)); } catch { toast("Browser storage is unavailable; changes will not be saved."); } }
+const db = load();
+
+function uid() { return "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+function blankAudit() {
+  const now = new Date().toISOString();
+  return { id: uid(), title: "", context: "", recommendation: "", text: "", notes: "", ratings: {}, signals: [], exposure: [], score: null, analyzed: false, createdAt: now, updatedAt: now, saved: false };
+}
+let current = db.audits.find((a) => a.id === db.currentId) || db.audits[0] || blankAudit();
+
+let toastTimer;
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 2600); }
+function status(msg) { $("statusText").textContent = msg; }
+
+/* ---------- navigation ---------- */
+let view = "audit";
+function showView(v) {
+  if (!VIEWS.includes(v)) v = "audit";
+  view = v;
+  for (const x of VIEWS) $("view-" + x).hidden = x !== v;
+  document.querySelectorAll(".views [data-view]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.view === v)));
+  if (v === "profile") renderProfile();
+  if (v === "reports") renderReport();
+  if (location.hash.slice(1) !== v) history.replaceState(null, "", "#" + v);
+}
+document.querySelectorAll(".views [data-view]").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
+
+/* ---------- theme ---------- */
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t;
+  $("themeBtn").textContent = t === "dark" ? "Light" : "Dark";
+  try { localStorage.setItem("bias-arena.theme", t); } catch {}
+}
+applyTheme(document.documentElement.dataset.theme === "light" ? "light" : "dark");
+$("themeBtn").onclick = () => applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+
+/* ---------- audit form ---------- */
+function fillForm() {
+  $("auditTitle").value = current.title;
+  $("auditContext").value = current.context;
+  $("auditRec").value = current.recommendation;
+  $("auditText").value = current.text;
+  $("auditNotes").value = current.notes || "";
+  renderPicker();
+  renderAuditResults();
+}
+function readForm() {
+  current.title = $("auditTitle").value.trim();
+  current.context = $("auditContext").value.trim();
+  current.recommendation = $("auditRec").value.trim();
+  current.text = $("auditText").value;
+  current.notes = $("auditNotes").value;
+}
+function renderPicker() {
+  const sel = $("auditPicker");
+  const opts = ['<option value="">' + (current.saved ? "Select a saved audit" : "Unsaved audit") + "</option>"];
+  for (const a of db.audits) opts.push('<option value="' + a.id + '"' + (a.id === current.id ? " selected" : "") + ">" + esc(a.title || "Untitled decision") + " · " + esc((a.updatedAt || "").slice(0, 10)) + "</option>");
+  sel.innerHTML = opts.join("");
+  if (current.saved) sel.value = current.id;
+}
+$("auditPicker").onchange = (e) => {
+  const a = db.audits.find((x) => x.id === e.target.value);
+  if (!a) return;
+  current = a; db.currentId = a.id; persist(); fillForm(); status("Opened audit: " + (a.title || "Untitled decision"));
 };
 
-const state = {
-  scenarios: [],
-  biases: [],
-  checklists: { modes: [], thresholds: [] },
-  answers: load(STORE.answers, {}),
-  checks: load(STORE.checks, {}),
-  reminders: load(STORE.reminders, []),
-  category: "ALL",
-  currentId: null,
-  guideQuery: "",
-  guideFamily: "ALL",
-  mode: "buy",
-  source: "local",
-};
+function analyze() {
+  readForm();
+  if (!current.text.trim()) { toast("Enter or paste a decision memo first."); $("auditText").focus(); return; }
+  current.signals = detectSignals(current.text);
+  const sug = suggestChecklist(current.signals);
+  current.suggested = sug;
+  recompute();
+  current.analyzed = true;
+  renderAuditResults();
+  status("Analyzed memo: " + current.signals.length + " biases flagged by signal phrases");
+}
+function recompute() {
+  const checks = activeChecks();
+  const s = scoreChecklist(current.ratings, checks);
+  current.score = s.score;
+  current.exposure = biasExposure(current.signals || [], current.ratings);
+}
+function activeChecks() { return isPro() ? CHECKLIST : CHECKLIST.slice(0, FREE_CHECK_COUNT); }
 
-function load(key, fallback) {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
-  } catch {
-    return fallback;
+function renderAuditResults() {
+  const text = current.text || "";
+  const words = text.trim() ? text.trim().split(/\s+/).length : 0;
+  $("memoStats").textContent = words + " words";
+  const signals = current.analyzed ? current.signals || [] : [];
+  $("signalCount").textContent = current.analyzed ? signals.reduce((n, s) => n + s.hits.length, 0) + " phrases" : "";
+  if (!current.analyzed) $("signalList").innerHTML = '<div class="empty">Analyze a memo to see signal phrases and the sentences they appear in.</div>';
+  else if (!signals.length) $("signalList").innerHTML = '<div class="empty">No bias signal phrases detected. Still complete the checklist: absence of signal phrases does not rule out bias.</div>';
+  else {
+    $("signalList").innerHTML = '<div class="table-wrap"><table class="grid"><thead><tr><th>Bias</th><th>Signal</th><th>Sentence</th></tr></thead><tbody>' +
+      signals.map((s) => s.hits.map((h, i) => '<tr><td>' + (i === 0 ? '<button type="button" class="link" data-bias="' + s.biasId + '">' + esc(biasById.get(s.biasId).name) + "</button>" : "") + '</td><td><span class="badge warn">' + esc(h.phrase) + "</span></td><td>" + esc(h.sentence) + "</td></tr>").join("")).join("") +
+      "</tbody></table></div>";
   }
-}
-function save(key, value) {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    /* storage unavailable */
-  }
-}
-
-const $ = (sel) => document.querySelector(sel);
-const esc = (s) =>
-  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-
-let toastTimer = null;
-function toast(msg) {
-  const el = $("#toast");
-  el.textContent = msg;
-  el.classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+  renderChecklist();
+  renderExposure();
+  const checks = activeChecks();
+  const sc = scoreChecklist(current.ratings, checks);
+  $("kpiScore").textContent = sc.score === null ? "—" : sc.score + "";
+  $("kpiScoreSub").textContent = sc.rated + " of " + checks.length + " checks rated";
+  const risk = riskLevel(sc.score);
+  $("kpiRisk").textContent = risk;
+  $("kpiRisk").className = "v " + (risk === "High" ? "err" : risk === "Moderate" ? "warn" : risk === "Low" ? "ok" : "");
+  const phraseCount = signals.reduce((n, s) => n + s.hits.length, 0);
+  $("kpiSignals").textContent = String(phraseCount);
+  $("kpiSignalsSub").textContent = "Across " + signals.length + " biases";
+  $("kpiGaps").textContent = String(sc.counts.missing + sc.counts.partial);
 }
 
-async function fetchJson(url) {
-  const res = await fetch(url, { cache: "no-cache" });
-  if (!res.ok) throw new Error("HTTP " + res.status);
-  return res.json();
-}
-
-/** Try the local REST API first (npm start); fall back to bundled JSON on GitHub Pages / offline. */
-async function loadAll() {
-  try {
-    const health = await fetchJson("api/health");
-    if (health && health.service === "bias-arena") {
-      const [s, b, c] = await Promise.all([
-        fetchJson("api/scenarios?reveal=1"),
-        fetchJson("api/biases"),
-        fetchJson("api/checklists"),
-      ]);
-      state.source = "api";
-      return { scenarios: s.scenarios, biases: b.biases, checklists: c };
-    }
-  } catch {
-    /* no API available */
-  }
-  const [scenarios, biases, checklists] = await Promise.all([
-    fetchJson("data/scenarios.json"),
-    fetchJson("data/biases.json"),
-    fetchJson("data/checklists.json"),
-  ]);
-  state.source = "local";
-  return { scenarios, biases, checklists };
-}
-
-const biasById = (id) => state.biases.find((b) => b.id === id);
-const scenarioById = (id) => state.scenarios.find((s) => s.id === id);
-
-/* ---------------- Tabs ---------------- */
-function showTab(tab) {
-  if (!isPro() && (tab === "profile" || tab === "checklist")) {
-    unlock(tab === "profile" ? "Your personal Bias Profile" : "Debiasing checklists and reminders");
-    return;
-  }
-  document.querySelectorAll(".nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + tab));
-  if (tab === "profile") renderProfile();
-  if (tab === "guide") renderGuide();
-  if (tab === "checklist") renderChecklist();
-  window.scrollTo({ top: 0 });
-}
-
-/* ---------------- Arena ---------------- */
-function renderCategoryChips() {
-  const cats = ["ALL"].concat(CATEGORIES);
-  $("#category-chips").innerHTML = cats
-    .map((c) => {
-      const n = c === "ALL" ? state.scenarios.length : state.scenarios.filter((s) => s.category === c).length;
-      return `<button type="button" class="chip${state.category === c ? " active" : ""}" data-category="${esc(c)}">${c === "ALL" ? "All scenarios" : esc(c)} · ${n}</button>`;
-    })
-    .join("");
-}
-
-function renderRounds() {
-  $("#round-grid").innerHTML = state.scenarios
-    .map((s, i) => {
-      const a = state.answers[s.id];
-      let cls = "";
-      if (a !== undefined) {
-        const r = evaluateChoice(s, a, state.biases);
-        cls = r && r.resisted ? " good" : " bad";
-      }
-      if (s.id === state.currentId) cls += " current";
-      if (state.category !== "ALL" && s.category !== state.category) cls += " filtered-out";
-      const locked = scenarioLocked(s.id);
-      if (locked) cls += " cf-locked-item";
-      return `<button type="button" class="round-btn${cls}" data-scenario="${esc(s.id)}"${locked ? ' data-cf-locked="1" data-cf-feature="More arena scenarios"' : ""} title="${esc(locked ? "Pro scenario" : s.title)}" aria-label="Scenario ${i + 1}${locked ? " (Pro)" : ": " + esc(s.title)}">${locked ? "🔒" : i + 1}</button>`;
-    })
-    .join("");
-}
-
-function renderScoreStrip() {
-  const p = buildProfile(state.answers, state.scenarios, state.biases);
-  $("#score-strip").innerHTML = `
-    <div class="score-box"><b>${p.completed}</b><span>Played</span></div>
-    <div class="score-box good"><b>${p.resisted}</b><span>Resisted</span></div>
-    <div class="score-box bad"><b>${p.biased}</b><span>Nudged</span></div>`;
-  const pct = p.total ? Math.round((p.completed / p.total) * 100) : 0;
-  $("#arena-progress-fill").style.width = pct + "%";
-  $("#arena-progress-label").textContent = p.completed + " of " + p.total + " completed";
-  $("#progress-badge").textContent = p.completed + " / " + p.total + " played";
-}
-
-function renderScenario() {
-  let s = scenarioById(state.currentId) || state.scenarios[0];
-  if (s && scenarioLocked(s.id)) {
-    const f = firstFreeScenario();
-    if (f) { s = f; state.currentId = f.id; }
-  }
-  if (!s) return;
-  state.currentId = s.id;
-  const idx = state.scenarios.indexOf(s) + 1;
-  const chosen = state.answers[s.id];
-  const answered = chosen !== undefined;
-  const result = answered ? evaluateChoice(s, chosen, state.biases) : null;
-  const bias = biasById(s.biasId);
-
-  const options = s.options
-    .map((o, i) => {
-      let cls = "";
-      let note = "";
-      if (answered) {
-        if (o.id === chosen) {
-          cls = o.biased ? " chosen-bad" : " chosen-good";
-          note = o.biased ? "Your pick · nudged" : "Your pick · resisted";
-        } else if (!o.biased) {
-          cls = " is-good";
-          note = "Resists the bias";
-        } else {
-          cls = " dim";
-        }
-      }
-      return `<button type="button" class="option-btn${cls}" data-option="${esc(o.id)}"${answered ? " disabled" : ""}>
-        <span class="option-letter">${"ABCDE"[i]}</span><span>${esc(o.label)}</span>${note ? `<span class="option-note">${esc(note)}</span>` : ""}
-      </button>`;
-    })
-    .join("");
-
-  let reveal = "";
-  if (answered && result) {
-    const good = result.resisted;
-    reveal = `<div class="reveal">
-      <div class="reveal-banner ${good ? "good" : "bad"}">
-        <div class="reveal-icon">${good ? "✓" : "!"}</div>
-        <div>
-          <div class="reveal-kicker">${good ? "You resisted the nudge" : "This choice was nudged by"}</div>
-          <div class="reveal-bias">${esc(bias ? bias.name : s.biasId)}${bias ? ` <span class="tag tag-muted">${esc(bias.family)} family</span>` : ""}</div>
-        </div>
-      </div>
-      <div class="reveal-grid">
-        <div class="reveal-block"><h3>Why our brains fall for it</h3><p>${esc(s.reveal.why)}</p></div>
-        <div class="reveal-block"><h3>The logic behind the trap</h3><p>${esc(s.reveal.logic)}</p></div>
-      </div>
-      <div class="rule-box"><span class="rule-icon">💡</span><div><strong>Debiasing rule</strong><p>${esc(s.reveal.rule)}</p></div></div>
-      <div class="reveal-actions">
-        <button type="button" class="btn-primary" data-action="next">Next scenario →</button>
-        <button type="button" class="btn-ghost-dark" data-action="replay">Try again</button>
-        ${bias ? `<button type="button" class="btn-secondary" data-action="guide" data-bias="${esc(bias.id)}">Read about ${esc(bias.name)}</button>` : ""}
-      </div>
-    </div>`;
-  }
-
-  $("#scenario-card").innerHTML = `
-    <div class="scenario-meta">
-      <span class="tag">${esc(s.category)}</span>
-      <span class="tag tag-muted">Scenario ${idx} of ${state.scenarios.length}</span>
-      ${answered ? `<span class="tag tag-muted">Answered</span>` : ""}
-    </div>
-    <h2 class="scenario-title">${esc(s.title)}</h2>
-    <p class="scenario-prompt">${esc(s.prompt)}</p>
-    <div class="gut-label">${answered ? "Your gut call" : "What's your gut call?"}</div>
-    <div class="options">${options}</div>
-    ${reveal}`;
-
-  renderRounds();
-  renderScoreStrip();
-  if (!isPro() && gate) {
-    const card = $("#scenario-card");
-    if (card && !card.querySelector(":scope > .cf-free-note")) {
-      const note = document.createElement("p");
-      note.className = "cf-free-note cf-lock-note";
-      note.innerHTML = `Free includes ${FREE_SCENARIO_COUNT} of ${state.scenarios.length} scenarios. <span data-cf-locked="1" data-cf-feature="More arena scenarios" role="button" tabindex="0" style="cursor:pointer">Unlock the other ${state.scenarios.length - FREE_SCENARIO_COUNT} ${gate.pill}</span>`;
-      card.appendChild(note);
-    }
-  }
-}
-
-function chooseOption(optionId) {
-  const s = scenarioById(state.currentId);
-  if (!s || state.answers[s.id] !== undefined) return;
-  state.answers[s.id] = optionId;
-  save(STORE.answers, state.answers);
-  renderScenario();
-}
-
-function goNext() {
-  const pool = isPro() ? state.scenarios : state.scenarios.slice(0, FREE_SCENARIO_COUNT);
-  const next = nextScenario(pool, state.answers, state.category, state.currentId);
-  if (next && scenarioLocked(next.id)) { unlock("More arena scenarios"); return; }
-  if (next) state.currentId = next.id;
-  else if (!isPro()) { unlock("More arena scenarios"); return; }
-  renderScenario();
-  $("#scenario-card").scrollIntoView({ behavior: "smooth", block: "start" });
-}
-
-/* ---------------- Profile ---------------- */
-function radarSvg(profile) {
-  const size = 520;
-  const cx = size / 2;
-  const cy = 262;
-  const R = 170;
-  const n = FAMILIES.length;
-  const rings = [25, 50, 75, 100]
-    .map((lvl) => {
-      const pts = radarPoints(new Array(n).fill(lvl), cx, cy, R).map((p) => p.join(",")).join(" ");
-      return `<polygon points="${pts}" fill="none" stroke="#e2e2ee" stroke-width="1"/>`;
-    })
-    .join("");
-  const axes = radarPoints(new Array(n).fill(100), cx, cy, R);
-  const spokes = axes.map((p) => `<line x1="${cx}" y1="${cy}" x2="${p[0]}" y2="${p[1]}" stroke="#e2e2ee" stroke-width="1"/>`).join("");
-  const values = profile.families.map((f) => (f.resistance === null ? 0 : f.resistance));
-  const pts = radarPoints(values, cx, cy, R);
-  const poly = pts.map((p) => p.join(",")).join(" ");
-  const dots = pts
-    .map((p, i) => {
-      const f = profile.families[i];
-      return f.resistance === null
-        ? `<circle cx="${axes[i][0] * 0 + cx + (axes[i][0] - cx) * 0.0}" cy="${cy}" r="0"/>`
-        : `<circle cx="${p[0]}" cy="${p[1]}" r="5" fill="#fff" stroke="#7c3aed" stroke-width="3"/>`;
-    })
-    .join("");
-  const untested = profile.families
-    .map((f, i) => (f.resistance === null ? `<circle cx="${axes[i][0]}" cy="${axes[i][1]}" r="5" fill="#fff" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="2 2"/>` : ""))
-    .join("");
-  const labels = axes
-    .map((p, i) => {
-      const f = profile.families[i];
-      const dx = p[0] - cx;
-      const dy = p[1] - cy;
-      const lx = cx + dx * 1.2;
-      const ly = cy + dy * 1.2;
-      const anchor = Math.abs(dx) < 5 ? "middle" : dx > 0 ? "start" : "end";
-      const val = f.resistance === null ? "not tested" : f.resistance + "% resisted";
-      const yAdj = dy < -5 ? -6 : dy > 5 ? 12 : 4;
-      return `<text x="${lx}" y="${ly + yAdj}" text-anchor="${anchor}" font-size="14" font-weight="700" fill="#1e1b4b">${esc(f.family)}</text>
-        <text x="${lx}" y="${ly + yAdj + 16}" text-anchor="${anchor}" font-size="12" fill="${f.resistance === null ? "#94a3b8" : "#6d28d9"}">${val}</text>`;
-    })
-    .join("");
-  const ringLabels = [50, 100]
-    .map((lvl) => `<text x="${cx + 4}" y="${cy - (lvl / 100) * R + 12}" font-size="10" fill="#94a3b8">${lvl}%</text>`)
-    .join("");
-  return `<svg viewBox="-40 0 ${size + 80} ${size}" role="img" aria-label="Radar chart of resistance by bias family" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Segoe UI, Roboto, Arial, sans-serif">
-    ${rings}${spokes}${ringLabels}
-    <polygon points="${poly}" fill="rgba(124,58,237,0.25)" stroke="#7c3aed" stroke-width="2.5" stroke-linejoin="round"/>
-    ${dots}${untested}${labels}
-  </svg>`;
-}
-
-function renderProfile() {
-  const p = buildProfile(state.answers, state.scenarios, state.biases);
-  $("#radar-wrap").innerHTML = radarSvg(p);
-
-  const strongest = p.strongest
-    ? `<p class="summary-line">Strongest: <b>${esc(p.strongest.family)}</b> · ${p.strongest.resistance}% resisted</p>`
-    : "";
-  const weakest =
-    p.weakest && p.weakest !== p.strongest
-      ? `<p class="summary-line">Watch out for: <b>${esc(p.weakest.family)}</b> · ${p.weakest.susceptibility}% susceptibility</p>`
-      : "";
-  $("#summary-card").innerHTML = `
-    <div class="summary-kicker">Your Bias Profile</div>
-    <div class="summary-level">${esc(p.level)}</div>
-    <div class="summary-stats">
-      <div><b>${p.completed}/${p.total}</b><span>Completed</span></div>
-      <div><b>${p.accuracy}%</b><span>Resisted</span></div>
-      <div><b>${p.families.filter((f) => f.attempts).length}/8</b><span>Families tested</span></div>
-    </div>
-    ${p.completed ? strongest + weakest : `<p class="summary-line">${esc(summaryText(p))}</p>`}
-    <div class="summary-actions">
-      <button type="button" class="solid" data-action="copy-summary">Copy summary</button>
-      <button type="button" data-action="share-summary">Share</button>
-      <button type="button" data-goto="arena">Play more rounds</button>
-    </div>`;
-
-  $("#family-bars").innerHTML = p.families
-    .map((f) => {
-      if (!f.attempts) {
-        return `<div class="family-row"><span class="family-name">${esc(f.family)}</span><div class="bar-track untested"></div><span class="family-val"><small>—</small></span></div>`;
-      }
-      return `<div class="family-row"><span class="family-name">${esc(f.family)}</span>
-        <div class="bar-track" title="${f.resisted} resisted, ${f.biased} nudged"><div class="bar-resist" style="width:${f.resistance}%"></div><div class="bar-suscept" style="width:${f.susceptibility}%"></div></div>
-        <span class="family-val">${f.resistance}% <small>(${f.attempts})</small></span></div>`;
-    })
-    .join("");
-
-  if (!p.history.length) {
-    $("#history-list").innerHTML = `<div class="empty-state">No decisions yet. Head to the Decision Arena and make your first gut call.</div>`;
-    return;
-  }
-  $("#history-list").innerHTML = p.history
-    .map(
-      (h) => `<div class="history-item">
-        <span class="history-mark ${h.resisted ? "good" : "bad"}">${h.resisted ? "✓" : "!"}</span>
-        <div><div class="history-title">${esc(h.title)}</div><div class="history-sub">${h.resisted ? "Resisted" : "Nudged by"} ${esc(h.biasName)} · ${esc(h.category)}</div></div>
-        <span class="tag">${esc(h.family || "")}</span>
-        <button type="button" class="btn-ghost-dark btn-sm" data-replay="${esc(h.scenarioId)}">Replay</button>
-      </div>`
-    )
-    .join("");
-}
-
-async function copySummary() {
-  const text = summaryText(buildProfile(state.answers, state.scenarios, state.biases));
-  try {
-    await navigator.clipboard.writeText(text);
-    toast("Summary copied to clipboard");
-  } catch {
-    toast(text);
-  }
-}
-
-async function shareSummary() {
-  const text = summaryText(buildProfile(state.answers, state.scenarios, state.biases));
-  if (navigator.share) {
-    try {
-      await navigator.share({ title: "My Bias Profile", text });
-      return;
-    } catch {
-      /* cancelled */
-    }
-  }
-  copySummary();
-}
-
-/* ---------------- Field Guide ---------------- */
-function renderGuide() {
-  const fams = ["ALL"].concat(FAMILIES);
-  $("#family-chips").innerHTML = fams
-    .map((f) => `<button type="button" class="chip${state.guideFamily === f ? " active" : ""}" data-family="${esc(f)}">${f === "ALL" ? "All families" : esc(f)}</button>`)
-    .join("");
-  const list = filterBiases(state.biases, state.guideQuery, state.guideFamily);
-  $("#guide-summary").textContent = `Showing ${list.length} of ${state.biases.length} cognitive biases`;
-  $("#guide-count-pill").textContent = state.biases.length;
-  if (!list.length) {
-    $("#guide-grid").innerHTML = `<div class="empty-state">No biases match that search.</div>`;
-    return;
-  }
-  $("#guide-grid").innerHTML = list
-    .map((b) => {
-      const count = state.scenarios.filter((s) => s.biasId === b.id).length;
-      if (guideLocked(b.id)) {
-        return `<article class="card bias-card cf-locked-item" id="bias-${esc(b.id)}" data-cf-locked="1" data-cf-feature="The full bias field guide" role="button" tabindex="0">
-        <div class="bias-head">
-          <div><h3 class="bias-name">${esc(b.name)} ${gate.pill}</h3><p class="bias-tagline">${esc(b.tagline)}</p></div>
-          <span class="tag">${esc(b.family)}</span>
-        </div>
-        <p class="bias-def muted">This field-guide entry is part of Pro. Unlock Pro to read the definition, real-world examples, quick tells and counter-questions.</p>
-      </article>`;
-      }
-      return `<article class="card bias-card" id="bias-${esc(b.id)}">
-        <div class="bias-head">
-          <div><h3 class="bias-name">${esc(b.name)}</h3><p class="bias-tagline">${esc(b.tagline)}</p></div>
-          <span class="tag">${esc(b.family)}</span>
-        </div>
-        <p class="bias-def">${esc(b.definition)}</p>
-        <div class="bias-cols">
-          <div class="bias-list"><h4>Real-world examples</h4><ul>${b.examples.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></div>
-          <div class="bias-list"><h4>Spot it fast</h4><ul>${b.spotIt.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></div>
-        </div>
-        <div class="bias-list counter"><h4>Ask before deciding</h4><ul>${b.counterQuestions.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></div>
-        <div class="bias-foot"><span>${count ? count + " arena scenario" + (count > 1 ? "s" : "") : "Reference entry"}</span>
-          ${count ? `<button type="button" class="btn-secondary btn-sm" data-practice="${esc(b.id)}">Practice this bias</button>` : ""}</div>
-      </article>`;
-    })
-    .join("");
-}
-
-/* ---------------- Checklist ---------------- */
-function currentMode() {
-  return state.checklists.modes.find((m) => m.id === state.mode) || state.checklists.modes[0];
-}
-
-function gaugeSvg(score, tone) {
-  const color = tone === "good" ? "#059669" : tone === "warn" ? "#d97706" : "#e11d48";
-  const r = 70;
-  const c = 2 * Math.PI * r;
-  const off = c * (1 - score / 100);
-  return `<svg viewBox="0 0 180 180" width="180" height="180" role="img" aria-label="Decision readiness ${score}%">
-    <circle cx="90" cy="90" r="${r}" fill="none" stroke="#ececf6" stroke-width="14"/>
-    <circle cx="90" cy="90" r="${r}" fill="none" stroke="${color}" stroke-width="14" stroke-linecap="round"
-      stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${off.toFixed(2)}" transform="rotate(-90 90 90)"/>
-    <text x="90" y="98" text-anchor="middle" font-size="34" font-weight="800" fill="#1e1b4b" font-family="-apple-system, Segoe UI, Roboto, Arial, sans-serif">${score}%</text>
-    <text x="90" y="120" text-anchor="middle" font-size="12" fill="#64748b" font-family="-apple-system, Segoe UI, Roboto, Arial, sans-serif">readiness</text>
-  </svg>`;
-}
-
+const STATUS_OPTS = [["", "Unrated"], ["addressed", "Addressed"], ["partial", "Partial"], ["missing", "Missing"], ["na", "N/A"]];
 function renderChecklist() {
-  $("#mode-switch").innerHTML = state.checklists.modes
-    .map((m) => `<button type="button" data-mode="${esc(m.id)}" class="${m.id === state.mode ? "active" : ""}">${esc(m.label)}</button>`)
-    .join("");
-  const mode = currentMode();
-  if (!mode) return;
-  const checked = new Set(state.checks[mode.id] || []);
-  $("#checklist-items").innerHTML = mode.items
-    .map(
-      (it) => `<label class="check-item${checked.has(it.id) ? " checked" : ""}">
-        <input type="checkbox" data-check="${esc(it.id)}"${checked.has(it.id) ? " checked" : ""}>
-        <span class="check-text">${esc(it.text)}<span class="check-guards">Guards against ${esc(it.guards)}</span></span>
-        <span class="check-weight">${it.weight >= 2 ? "Key check" : ""}</span>
-      </label>`
-    )
-    .join("");
-  const r = scoreChecklist(mode, checked, state.checklists.thresholds);
-  $("#readiness-card").innerHTML = `
-    <h2 class="section-title">Decision readiness</h2>
-    <p class="section-sub">${esc(mode.label)} · ${r.checkedCount} of ${r.totalCount} checks done</p>
-    <div class="gauge-wrap">${gaugeSvg(r.score, r.tone)}</div>
-    <div class="readiness-label ${esc(r.tone)}">${esc(r.label)}</div>
-    ${r.remaining.length ? `<div class="readiness-remaining"><b>Still open:</b><ul>${r.remaining.map((it) => `<li>${esc(it.guards)}</li>`).join("")}</ul></div>` : `<div class="readiness-remaining">Every check is done. Decide with a clear head.</div>`}`;
-  renderReminders();
-}
-
-function renderReminders() {
-  const list = state.reminders;
-  $("#reminder-list").innerHTML = list.length
-    ? list.map((t, i) => `<li><span>${esc(t)}</span><button type="button" data-remove-reminder="${i}" aria-label="Remove reminder">✕</button></li>`).join("")
-    : `<li class="reminder-empty" style="background:none;border:1px dashed var(--border-strong)">No reminders yet. Add a rule you want to keep in mind.</li>`;
-}
-
-/* ---------------- Events ---------------- */
-function bindEvents() {
-  document.addEventListener("click", (e) => {
-    const lockedEl = e.target.closest && e.target.closest("[data-cf-locked]");
-    if (lockedEl && !isPro()) {
-      e.preventDefault();
-      e.stopPropagation();
-      unlock(lockedEl.getAttribute("data-cf-feature") || "This");
-      return;
-    }
-    const t = e.target.closest("button");
-    if (!t) return;
-    if (t.dataset.scenario && scenarioLocked(t.dataset.scenario)) return unlock("More arena scenarios");
-    if (t.classList.contains("nav-tab")) return showTab(t.dataset.tab);
-    if (t.dataset.goto) return showTab(t.dataset.goto);
-    if (t.dataset.category) {
-      state.category = t.dataset.category;
-      renderCategoryChips();
-      const pool = state.scenarios.filter((s) => state.category === "ALL" || s.category === state.category);
-      const cur = scenarioById(state.currentId);
-      if (!cur || !pool.includes(cur)) {
-        const open = pool.find((s) => state.answers[s.id] === undefined) || pool[0];
-        if (open) state.currentId = open.id;
-      }
-      return renderScenario();
-    }
-    if (t.dataset.scenario) {
-      state.currentId = t.dataset.scenario;
-      return renderScenario();
-    }
-    if (t.dataset.option) return chooseOption(t.dataset.option);
-    if (t.dataset.action === "next") return goNext();
-    if (t.dataset.action === "replay") {
-      delete state.answers[state.currentId];
-      save(STORE.answers, state.answers);
-      return renderScenario();
-    }
-    if (t.dataset.action === "guide") {
-      if (guideLocked(t.dataset.bias)) return unlock("The full bias field guide");
-      state.guideQuery = "";
-      state.guideFamily = "ALL";
-      $("#guide-search").value = "";
-      showTab("guide");
-      const el = document.getElementById("bias-" + t.dataset.bias);
-      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
-      return;
-    }
-    if (t.dataset.action === "copy-summary") return copySummary();
-    if (t.dataset.action === "share-summary") return shareSummary();
-    if (t.dataset.replay) {
-      const s = scenarioById(t.dataset.replay);
-      if (!s) return;
-      delete state.answers[s.id];
-      save(STORE.answers, state.answers);
-      state.category = "ALL";
-      state.currentId = s.id;
-      renderCategoryChips();
-      showTab("arena");
-      return renderScenario();
-    }
-    if (t.dataset.family) {
-      state.guideFamily = t.dataset.family;
-      return renderGuide();
-    }
-    if (t.dataset.practice) {
-      const s = state.scenarios.find((x) => x.biasId === t.dataset.practice);
-      if (!s) return;
-      if (scenarioLocked(s.id)) return unlock("More arena scenarios");
-      delete state.answers[s.id];
-      save(STORE.answers, state.answers);
-      state.category = "ALL";
-      state.currentId = s.id;
-      renderCategoryChips();
-      showTab("arena");
-      return renderScenario();
-    }
-    if (t.dataset.mode) {
-      state.mode = t.dataset.mode;
-      return renderChecklist();
-    }
-    if (t.dataset.removeReminder !== undefined) {
-      state.reminders.splice(Number(t.dataset.removeReminder), 1);
-      save(STORE.reminders, state.reminders);
-      return renderReminders();
-    }
-    if (t.id === "reset-profile-btn") {
-      if (!Object.keys(state.answers).length) return toast("Profile is already empty");
-      state.answers = {};
-      save(STORE.answers, state.answers);
-      renderScenario();
-      renderProfile();
-      return toast("Profile reset");
-    }
-    if (t.id === "clear-checks-btn") {
-      state.checks[state.mode] = [];
-      save(STORE.checks, state.checks);
-      return renderChecklist();
-    }
+  const checks = activeChecks();
+  $("checkScope").textContent = isPro() ? CHECKLIST.length + " checks" : FREE_CHECK_COUNT + " of " + CHECKLIST.length + " checks (Free)";
+  let html = '<thead><tr><th>#</th><th>Check</th><th>Status</th></tr></thead><tbody>';
+  checks.forEach((c, i) => {
+    const r = current.ratings[c.id] || "";
+    const review = current.analyzed && current.suggested && current.suggested[c.id] === "review" && !r;
+    html += '<tr><td class="muted num">' + (i + 1) + '</td><td>' + esc(c.text) + (review ? ' <span class="badge warn">Review: signal found</span>' : "") + '<div class="muted small-text">' + c.biases.map((b) => esc(biasById.get(b).name)).join(" · ") + '</div></td><td><select data-check="' + c.id + '" aria-label="Status for check ' + (i + 1) + '">' +
+      STATUS_OPTS.map(([v, l]) => '<option value="' + v + '"' + (v === r ? " selected" : "") + ">" + l + "</option>").join("") + "</select></td></tr>";
   });
-
-  document.addEventListener("change", (e) => {
-    const input = e.target;
-    if (input.dataset && input.dataset.check) {
-      const set = new Set(state.checks[state.mode] || []);
-      if (input.checked) set.add(input.dataset.check);
-      else set.delete(input.dataset.check);
-      state.checks[state.mode] = Array.from(set);
-      save(STORE.checks, state.checks);
-      renderChecklist();
-    }
-  });
-
-  $("#guide-search").addEventListener("input", (e) => {
-    state.guideQuery = e.target.value;
-    renderGuide();
-  });
-
-  $("#reminder-form").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const input = $("#reminder-input");
-    const text = input.value.trim();
-    if (!text) return;
-    state.reminders.unshift(text);
-    state.reminders = state.reminders.slice(0, 30);
-    save(STORE.reminders, state.reminders);
-    input.value = "";
-    renderReminders();
-    toast("Reminder saved");
-  });
+  if (!isPro()) html += '<tr><td></td><td colspan="2"><button type="button" class="link" data-unlock="Full 14-point bias checklist">Unlock the remaining ' + (CHECKLIST.length - FREE_CHECK_COUNT) + ' checks with Pro</button></td></tr>';
+  $("checkTable").innerHTML = html + "</tbody>";
 }
+$("checkTable").addEventListener("change", (e) => {
+  const id = e.target.dataset && e.target.dataset.check;
+  if (!id) return;
+  if (e.target.value) current.ratings[id] = e.target.value; else delete current.ratings[id];
+  recompute(); renderAuditResults();
+});
+$("checkTable").addEventListener("click", onUnlockClick);
+$("signalList").addEventListener("click", (e) => { const b = e.target.closest("[data-bias]"); if (b) openBias(b.dataset.bias); });
+function onUnlockClick(e) { const b = e.target.closest("[data-unlock]"); if (b) needPro(b.dataset.unlock); }
 
-/** Demo/deep-link parameters used for sharing and screenshots: ?tab=&scenario=&category=&family=&q=&mode= */
-function applyParams() {
-  const p = new URLSearchParams(location.search);
-  if (p.get("category")) state.category = p.get("category");
-  if (p.get("scenario") && scenarioById(p.get("scenario"))) state.currentId = p.get("scenario");
-  if (p.get("family")) state.guideFamily = p.get("family");
-  if (p.get("q")) {
-    state.guideQuery = p.get("q");
-    $("#guide-search").value = state.guideQuery;
-  }
-  if (p.get("mode")) state.mode = p.get("mode");
-  if (p.get("demo") === "sample") applySampleProgress();
-  return p.get("tab");
+function renderExposure() {
+  const ex = current.exposure || [];
+  if (!current.analyzed && !ex.length) { $("exposureBox").innerHTML = '<div class="empty">Exposure appears after analysis.</div>'; return; }
+  if (!ex.length) { $("exposureBox").innerHTML = '<div class="empty">No exposure recorded yet.</div>'; return; }
+  const max = Math.max(...ex.map((e) => e.exposure));
+  $("exposureBox").innerHTML = ex.slice(0, isPro() ? 12 : 5).map((e) =>
+    '<div style="display:grid;grid-template-columns:minmax(120px,190px) 1fr 44px;gap:10px;align-items:center;padding:4px 0">' +
+    '<button type="button" class="link" data-bias="' + e.biasId + '" style="justify-content:flex-start;text-align:left">' + esc(e.name) + "</button>" +
+    '<div class="meter"><i style="width:' + Math.round((e.exposure / max) * 100) + '%"></i></div>' +
+    '<span class="num" style="text-align:right">' + e.exposure + "</span></div>").join("") +
+    (!isPro() && ex.length > 5 ? '<button type="button" class="link" data-unlock="Full bias exposure breakdown">Show all ' + ex.length + ' biases (Pro)</button>' : "");
 }
+$("exposureBox").addEventListener("click", (e) => { onUnlockClick(e); const b = e.target.closest("[data-bias]"); if (b) openBias(b.dataset.bias); });
 
-/** Sample progress for shared demo links (?demo=sample); kept in memory only, never saved. */
-function applySampleProgress() {
-  const picks = ["a", "b", "a", "b", "b", "a", "c", "b", "a", "b", "b", "b", "a", "b", "b", "a", "b", "a", "b", "b"];
-  const answers = {};
-  state.scenarios.slice(0, picks.length).forEach((sc, i) => {
-    if (sc.options.some((o) => o.id === picks[i])) answers[sc.id] = picks[i];
-  });
-  state.answers = answers;
-  const buy = state.checklists.modes.find((m) => m.id === "buy");
-  if (buy) state.checks = { ...state.checks, buy: buy.items.filter((_, i) => i !== 2 && i !== 5).map((it) => it.id) };
-  if (!state.reminders.length) {
-    state.reminders = [
-      "Sleep on any purchase over $200",
-      "Ask: would I buy this today at today's price?",
-      "Convert monthly prices to yearly totals",
-    ];
-  }
+$("analyzeBtn").onclick = analyze;
+$("sampleBtn").onclick = () => {
+  current = blankAudit();
+  Object.assign(current, { title: SAMPLE_MEMO.title, context: SAMPLE_MEMO.context, recommendation: SAMPLE_MEMO.recommendation, text: SAMPLE_MEMO.text });
+  fillForm(); analyze();
+};
+$("newAuditBtn").onclick = () => { current = blankAudit(); fillForm(); status("New audit"); $("auditTitle").focus(); };
+
+function saveAudit() {
+  readForm();
+  if (!current.text.trim() && !current.title) { toast("Nothing to save yet."); return; }
+  if (!current.analyzed && current.text.trim()) { current.signals = detectSignals(current.text); current.suggested = suggestChecklist(current.signals); current.analyzed = true; }
+  recompute();
+  const idx = db.audits.findIndex((a) => a.id === current.id);
+  if (idx < 0 && !isPro() && db.audits.length >= FREE_SAVED_AUDITS) { needPro("More than " + FREE_SAVED_AUDITS + " saved audits"); return; }
+  current.saved = true;
+  current.updatedAt = new Date().toISOString();
+  if (idx >= 0) db.audits[idx] = current; else db.audits.unshift(current);
+  db.currentId = current.id;
+  persist(); renderPicker(); renderAuditResults();
+  status("Saved audit: " + (current.title || "Untitled decision")); toast("Audit saved");
 }
+$("saveAuditBtn").onclick = saveAudit;
+$("deleteAuditBtn").onclick = () => {
+  const idx = db.audits.findIndex((a) => a.id === current.id);
+  if (idx >= 0) { db.audits.splice(idx, 1); persist(); }
+  current = db.audits[0] || blankAudit(); db.currentId = current.saved ? current.id : null; persist();
+  fillForm(); status("Audit deleted");
+};
 
-function showTabFree(tab) {
-  document.querySelectorAll(".nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + tab));
+/* ---------- library ---------- */
+let libFilter = "All";
+let libSelected = BIASES[0].id;
+function renderLibChips() {
+  $("libChips").innerHTML = ["All", ...CATEGORIES].map((c) => '<button type="button" class="chip" data-cat="' + esc(c) + '" aria-pressed="' + (c === libFilter) + '">' + esc(c) + "</button>").join("");
 }
-
-function decorateTabs() {
-
-  document.querySelectorAll(".nav-tab").forEach((b) => {
-    if (gate) gate.markTab(b, !isPro() && (b.dataset.tab === "profile" || b.dataset.tab === "checklist"));
-  });
+function renderLibrary() {
+  renderLibChips();
+  const q = $("libSearch").value.trim().toLowerCase();
+  const rows = BIASES.map((b, i) => ({ b, i })).filter(({ b }) => (libFilter === "All" || b.category === libFilter) && (!q || (b.name + " " + b.summary + " " + b.category).toLowerCase().includes(q)));
+  $("libList").innerHTML = rows.map(({ b, i }) => {
+    const locked = !isPro() && i >= FREE_BIAS_COUNT;
+    return '<li><button type="button" class="row" data-id="' + b.id + '" aria-current="' + (b.id === libSelected) + '"><strong>' + esc(b.name) + "</strong>" + (locked ? ' <span class="pro-tag">PRO</span>' : "") + '<div class="muted small-text">' + esc(b.category) + "</div></button></li>";
+  }).join("") || '<li class="empty">No biases match.</li>';
+  renderLibDetail();
 }
-
-async function init() {
-  if (window.ClayFolksPro && window.ClayFolksProConfig) {
-    const cfg = window.ClayFolksProConfig;
-    pro = window.ClayFolksPro.init({
-      app: cfg.slug, buyAppUrl: cfg.buyAppUrl, buyAllUrl: cfg.buyAllUrl,
-      freeLabel: "Free · 6 of 24 scenarios",
-      onChange: function () {
-        decorateTabs();
-        if (!state.scenarios.length) return;
-        renderCategoryChips();
-        renderScenario();
-        renderGuide();
-        const active = document.querySelector(".nav-tab.active");
-        if (!isPro() && active && (active.dataset.tab === "profile" || active.dataset.tab === "checklist")) showTabFree("arena");
-        else if (active && active.dataset.tab === "profile") renderProfile();
-      }
-    });
-  }
-  document.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" && e.key !== " ") return;
-    const el = e.target.closest && e.target.closest('[data-cf-locked][role="button"]');
-    if (el && !isPro()) { e.preventDefault(); unlock(el.getAttribute("data-cf-feature") || "This"); }
-  });
-  bindEvents();
-  try {
-    const data = await loadAll();
-    Object.assign(state, data);
-  } catch (err) {
-    $("#scenario-card").innerHTML = `<div class="empty-state">Could not load scenarios. Please reload the page.</div>`;
+function renderLibDetail() {
+  const i = BIASES.findIndex((b) => b.id === libSelected);
+  const b = BIASES[i];
+  if (!b) return;
+  if (!isPro() && i >= FREE_BIAS_COUNT) {
+    $("libDetail").innerHTML = '<header><h3>' + esc(b.name) + ' <span class="pro-tag">PRO</span></h3></header><div class="card-body"><div class="lock-box"><strong>' + esc(b.name) + ' is part of the full library</strong><span class="muted">The free tier includes ' + FREE_BIAS_COUNT + " of " + BIASES.length + ' bias profiles. Pro unlocks every profile with diagnostic questions and debiasing protocols.</span><button type="button" class="primary" data-unlock="Full bias library">Unlock Pro</button></div></div>';
     return;
   }
-  // Drop stored answers that no longer match the data.
-  for (const [sid, oid] of Object.entries(state.answers)) {
-    const s = scenarioById(sid);
-    if (!s || !s.options.some((o) => o.id === oid)) delete state.answers[sid];
-  }
-  const badge = $("#data-badge");
-  badge.textContent = state.source === "api" ? "REST API · live" : "Offline data · bundled JSON";
-  badge.classList.add(state.source === "api" ? "api" : "local");
+  $("libDetail").innerHTML = '<header><h3>' + esc(b.name) + '</h3><span class="badge info">' + esc(b.category) + "</span></header>" +
+    '<div class="card-body stack">' +
+    "<p>" + esc(b.summary) + "</p>" +
+    '<div class="cols-2"><div><h3>How it shows up in decisions</h3><ul>' + b.signs.map((s) => "<li>" + esc(s) + "</li>").join("") + "</ul></div>" +
+    '<div><h3>Diagnostic questions</h3><ol>' + b.diagnostics.map((s) => "<li>" + esc(s) + "</li>").join("") + "</ol></div></div>" +
+    '<div><h3>Debiasing protocol</h3><ol>' + b.protocol.map((s) => "<li>" + esc(s) + "</li>").join("") + "</ol></div>" +
+    '<div><h3>Signal phrases the analyzer looks for</h3><div class="chips">' + b.signals.map((s) => '<span class="badge">' + esc(s) + "</span>").join("") + "</div></div>" +
+    "</div>";
+}
+function openBias(id) { libSelected = id; showView("library"); renderLibrary(); }
+$("libList").addEventListener("click", (e) => { const b = e.target.closest("[data-id]"); if (b) { libSelected = b.dataset.id; renderLibrary(); if (window.innerWidth <= 980) $("libDetail").scrollIntoView({ behavior: "smooth", block: "start" }); } });
+$("libDetail").addEventListener("click", onUnlockClick);
+$("libChips").addEventListener("click", (e) => { const b = e.target.closest("[data-cat]"); if (b) { libFilter = b.dataset.cat; renderLibrary(); } });
+$("libSearch").addEventListener("input", renderLibrary);
 
-  const tab = applyParams();
-  if (!state.currentId) {
-    const open = state.scenarios.find((s) => state.answers[s.id] === undefined) || state.scenarios[0];
-    state.currentId = open ? open.id : null;
+/* ---------- cases ---------- */
+let caseSelected = CASES[0].id;
+let caseDraft = {};
+function caseResult(id) { return db.cases.find((r) => r.caseId === id); }
+function renderCaseList() {
+  $("caseList").innerHTML = CASES.map((c, i) => {
+    const locked = !isPro() && i >= FREE_CASE_COUNT;
+    const r = caseResult(c.id);
+    return '<li><button type="button" class="row" data-id="' + c.id + '" aria-current="' + (c.id === caseSelected) + '"><strong>' + esc(c.title) + "</strong>" + (locked ? ' <span class="pro-tag">PRO</span>' : "") +
+      '<div class="muted small-text">' + esc(c.domain) + (r ? ' · Score ' + r.correct + "/" + r.total : "") + "</div></button></li>";
+  }).join("");
+}
+function renderCase() {
+  renderCaseList();
+  const i = CASES.findIndex((c) => c.id === caseSelected);
+  const c = CASES[i];
+  if (!isPro() && i >= FREE_CASE_COUNT) {
+    $("caseDetail").innerHTML = '<header><h3>' + esc(c.title) + ' <span class="pro-tag">PRO</span></h3></header><div class="card-body"><div class="lock-box"><strong>This case study is part of Pro</strong><span class="muted">The free tier includes ' + FREE_CASE_COUNT + " of " + CASES.length + ' case studies. Pro unlocks all executive, investing, hiring and personal-finance cases with diagnostic scoring and debriefs.</span><button type="button" class="primary" data-unlock="Full case study library">Unlock Pro</button></div></div>';
+    return;
   }
-  if (!state.checklists.modes.some((m) => m.id === state.mode)) state.mode = (state.checklists.modes[0] || {}).id;
-  renderCategoryChips();
-  renderScenario();
-  renderGuide();
-  decorateTabs();
-  if (tab && ["arena", "profile", "guide", "checklist"].includes(tab)) {
-    if (!isPro() && (tab === "profile" || tab === "checklist")) showTabFree("arena");
-    else showTab(tab);
+  const saved = caseResult(c.id);
+  const draft = caseDraft[c.id] || (saved ? saved.answers.slice() : c.questions.map(() => null));
+  caseDraft[c.id] = draft;
+  const submitted = !!(saved && saved.submitted);
+  let html = '<header><h3>' + esc(c.title) + '</h3><span class="badge info">' + esc(c.domain) + "</span></header><div class=\"card-body stack\">";
+  html += '<p class="muted">' + esc(c.context) + "</p>";
+  html += '<div class="note">' + esc(c.memo) + "</div>";
+  html += '<div class="stack" style="gap:10px">';
+  c.questions.forEach((q, qi) => {
+    html += '<div><strong>' + (qi + 1) + ". " + esc(q.q) + '</strong><div style="display:grid;gap:4px;margin-top:6px">';
+    q.options.forEach((o, oi) => {
+      const sel = draft[qi] === oi;
+      let cls = "";
+      if (submitted) { if (oi === q.answer) cls = "ok"; else if (sel) cls = "err"; }
+      html += '<label style="display:flex;gap:8px;align-items:flex-start;padding:5px 8px;border:1px solid var(--line);border-radius:5px;' + (sel ? "background:var(--accent-soft);" : "") + '"><input type="radio" name="q' + qi + '" data-q="' + qi + '" value="' + oi + '"' + (sel ? " checked" : "") + (submitted ? " disabled" : "") + '> <span class="' + cls + '">' + esc(o) + "</span></label>";
+    });
+    html += "</div>";
+    if (submitted) { const ok = draft[qi] === q.answer; html += '<div class="note ' + (ok ? "ok" : "err") + '" style="margin-top:6px"><strong>' + (ok ? "Correct. " : "Review. ") + "</strong>" + esc(q.why) + "</div>"; }
+    html += "</div>";
+  });
+  html += "</div>";
+  if (submitted) {
+    html += '<div class="kpis"><div class="kpi"><div class="k">Diagnostic score</div><div class="v">' + saved.correct + " / " + saved.total + '</div><div class="s">' + Math.round((saved.correct / saved.total) * 100) + '% correct</div></div><div class="kpi"><div class="k">Biases present in this case</div><div class="v" style="font-size:14px;line-height:1.6">' + c.biases.map((b) => esc(biasById.get(b).name)).join(", ") + "</div></div></div>";
+    html += '<div><h3>Evidence-based debrief</h3><p style="margin-top:4px">' + esc(c.debrief) + "</p></div>";
+    html += '<div class="tools"><button type="button" id="retryCaseBtn">Retry case</button></div>';
+  } else {
+    html += '<div class="tools"><button type="button" class="primary" id="submitCaseBtn">Submit diagnosis</button><span class="muted small-text">' + draft.filter((x) => x !== null).length + " of " + c.questions.length + " answered</span></div>";
   }
+  $("caseDetail").innerHTML = html + "</div>";
+}
+$("caseList").addEventListener("click", (e) => { const b = e.target.closest("[data-id]"); if (b) { caseSelected = b.dataset.id; renderCase(); if (window.innerWidth <= 980) $("caseDetail").scrollIntoView({ behavior: "smooth", block: "start" }); } });
+$("caseDetail").addEventListener("change", (e) => {
+  const qi = e.target.dataset && e.target.dataset.q;
+  if (qi === undefined) return;
+  caseDraft[caseSelected][Number(qi)] = Number(e.target.value);
+  renderCase();
+});
+$("caseDetail").addEventListener("click", (e) => {
+  onUnlockClick(e);
+  if (e.target.id === "submitCaseBtn") {
+    const c = CASES.find((x) => x.id === caseSelected);
+    const draft = caseDraft[c.id];
+    if (draft.some((x) => x === null)) { toast("Answer every question before submitting."); return; }
+    const s = scoreCase(c, draft);
+    db.cases = db.cases.filter((r) => r.caseId !== c.id);
+    db.cases.push({ caseId: c.id, domain: c.domain, answers: draft.slice(), correct: s.correct, total: s.total, submitted: true, at: new Date().toISOString() });
+    persist(); renderCase(); status("Case scored: " + s.correct + " / " + s.total);
+  }
+  if (e.target.id === "retryCaseBtn") {
+    const c = CASES.find((x) => x.id === caseSelected);
+    db.cases = db.cases.filter((r) => r.caseId !== c.id);
+    caseDraft[c.id] = c.questions.map(() => null);
+    persist(); renderCase();
+  }
+});
 
-  if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
-    navigator.serviceWorker.register("sw.js").catch(() => {});
+/* ---------- profile ---------- */
+function radarSVG(rows) {
+  const size = 380, cx = size / 2, cy = size / 2 + 4, R = 120;
+  const vals = rows.map((r) => r.susceptibility || 0);
+  const rings = [25, 50, 75, 100].map((p) => '<polygon points="' + radarPoints(rows.map(() => p), cx, cy, R).map((pt) => pt.join(",")).join(" ") + '" fill="none" stroke="var(--line)" />').join("");
+  const axes = radarPoints(rows.map(() => 100), cx, cy, R).map((pt) => '<line x1="' + cx + '" y1="' + cy + '" x2="' + pt[0] + '" y2="' + pt[1] + '" stroke="var(--line)" />').join("");
+  const labels = radarPoints(rows.map(() => 100), cx, cy, R + 18).map((pt, i) => {
+    const anchor = pt[0] < cx - 8 ? "end" : pt[0] > cx + 8 ? "start" : "middle";
+    const name = rows[i].name.replace("Fundamental ", "").replace(" effect", "").replace(" bias", "");
+    return '<text x="' + pt[0] + '" y="' + (pt[1] + 4) + '" text-anchor="' + anchor + '" font-size="10.5" fill="var(--muted)">' + esc(name) + "</text>";
+  }).join("");
+  const poly = radarPoints(vals, cx, cy, R).map((pt) => pt.join(",")).join(" ");
+  return '<svg viewBox="0 0 ' + size + " " + size + '" width="100%" style="max-width:440px;display:block;margin:auto" role="img" aria-label="Bias susceptibility radar">' + rings + axes + '<polygon points="' + poly + '" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="2" />' + labels + "</svg>";
+}
+function renderProfile() {
+  const p = buildProfile(db.cases, CASES, db.audits);
+  const head = '<div class="kpis"><div class="kpi"><div class="k">Case questions answered</div><div class="v">' + p.answered + '</div><div class="s">' + db.cases.length + ' of ' + CASES.length + ' cases completed</div></div>' +
+    '<div class="kpi"><div class="k">Diagnostic accuracy</div><div class="v">' + (p.accuracy === null ? "—" : p.accuracy + "%") + '</div><div class="s">' + p.correct + ' correct</div></div>' +
+    '<div class="kpi"><div class="k">Saved memo audits</div><div class="v">' + db.audits.length + '</div><div class="s">Feed the exposure bars</div></div></div>';
+  if (!isPro()) {
+    $("profileBody").innerHTML = '<div class="stack" style="margin-top:12px">' + head + '<div class="lock-box"><strong>Radar and bar analytics are part of Pro</strong><span class="muted">Pro shows susceptibility by bias as a radar chart and ranked bars, plus accuracy by domain.</span><button type="button" class="primary" data-unlock="Personal bias profile analytics">Unlock Pro</button></div></div>';
+    return;
   }
+  const seen = p.rows.filter((r) => r.seen > 0).sort((a, b) => (b.susceptibility || 0) - (a.susceptibility || 0));
+  const radarRows = (seen.length >= 3 ? seen : p.rows.slice(0, 8)).slice(0, 10);
+  const flagged = p.rows.filter((r) => r.auditFlags > 0).sort((a, b) => b.auditFlags - a.auditFlags).slice(0, 10);
+  const maxFlag = Math.max(1, ...flagged.map((r) => r.auditFlags));
+  let html = '<div class="stack" style="margin-top:12px">' + head + '<div class="cols-2">';
+  html += '<section class="card"><header><h3>Susceptibility by bias</h3><span class="muted">Share of related case questions missed</span></header><div class="card-body">' + (p.answered ? radarSVG(radarRows) : '<div class="empty">Complete case studies to build the radar.</div>') + "</div></section>";
+  html += '<section class="card"><header><h3>Biases most often missed</h3></header><div class="card-body">' + (seen.length ? seen.slice(0, 10).map((r) => bar(r.name, r.susceptibility || 0, 100, (r.susceptibility || 0) + "%")).join("") : '<div class="empty">No case results yet.</div>') + "</div></section>";
+  html += '<section class="card"><header><h3>Bias exposure across saved audits</h3></header><div class="card-body">' + (flagged.length ? flagged.map((r) => bar(r.name, r.auditFlags, maxFlag, String(r.auditFlags))).join("") : '<div class="empty">Save memo audits to see which biases recur.</div>') + "</div></section>";
+  html += '<section class="card"><header><h3>Accuracy by domain</h3></header><div class="table-wrap"><table class="grid"><thead><tr><th>Domain</th><th class="num">Answered</th><th class="num">Correct</th><th class="num">Accuracy</th></tr></thead><tbody>' +
+    (p.domains.length ? p.domains.map((d) => "<tr><td>" + esc(d.domain) + '</td><td class="num">' + d.answered + '</td><td class="num">' + d.correct + '</td><td class="num">' + d.accuracy + "%</td></tr>").join("") : '<tr><td colspan="4" class="empty">No case results yet.</td></tr>') + "</tbody></table></div></section>";
+  html += "</div></div>";
+  $("profileBody").innerHTML = html;
+}
+function bar(label, v, max, text) {
+  return '<div style="display:grid;grid-template-columns:minmax(120px,200px) 1fr 48px;gap:10px;align-items:center;padding:4px 0"><span>' + esc(label) + '</span><div class="meter"><i style="width:' + Math.round((v / max) * 100) + '%"></i></div><span class="num" style="text-align:right">' + esc(text) + "</span></div>";
+}
+$("profileBody").addEventListener("click", onUnlockClick);
+$("resetProfileBtn").onclick = () => { db.cases = []; persist(); caseDraft = {}; renderProfile(); renderCaseList(); toast("Profile data reset"); };
+
+/* ---------- reports ---------- */
+function currentForReport() { readForm(); recompute(); return current; }
+function mdToHtml(md) {
+  // minimal renderer for the report preview: headings, lists, tables, paragraphs
+  const lines = md.split("\n");
+  let out = "", inList = false, inTable = false;
+  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  for (const line of lines) {
+    if (/^\|/.test(line)) {
+      if (/^\|\s*-/.test(line)) continue;
+      const cells = line.split("|").slice(1, -1).map((c) => c.trim());
+      if (!inTable) { out += '<div class="table-wrap"><table class="grid"><thead><tr>' + cells.map((c) => "<th>" + inline(c) + "</th>").join("") + "</tr></thead><tbody>"; inTable = true; }
+      else out += "<tr>" + cells.map((c) => "<td>" + inline(c) + "</td>").join("") + "</tr>";
+      continue;
+    }
+    if (inTable) { out += "</tbody></table></div>"; inTable = false; }
+    if (/^- /.test(line)) { if (!inList) { out += "<ul>"; inList = true; } out += "<li>" + inline(line.slice(2)) + "</li>"; continue; }
+    if (inList) { out += "</ul>"; inList = false; }
+    if (/^### /.test(line)) out += "<h4 style='margin-top:10px'>" + inline(line.slice(4)) + "</h4>";
+    else if (/^## /.test(line)) out += "<h3 style='margin-top:14px;font-size:14px'>" + inline(line.slice(3)) + "</h3>";
+    else if (/^# /.test(line)) out += "<h2 style='font-size:18px'>" + inline(line.slice(2)) + "</h2>";
+    else if (/^---$/.test(line)) out += "<hr style='border:0;border-top:1px solid var(--line);margin:12px 0'>";
+    else if (line.trim()) out += "<p style='margin-top:4px'>" + inline(line) + "</p>";
+  }
+  if (inList) out += "</ul>";
+  if (inTable) out += "</tbody></table></div>";
+  return out;
+}
+function renderReport() {
+  const a = currentForReport();
+  document.querySelectorAll("[data-pro-tag]").forEach((t) => { t.hidden = isPro(); });
+  if (!a.text.trim()) { $("reportPreview").innerHTML = '<div class="empty">Create or open a decision audit to preview its report.</div>'; return; }
+  $("reportPreview").innerHTML = mdToHtml(auditReportMarkdown(a));
+}
+function download(name, text, type) {
+  const blob = new Blob([text], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+$("exportMdBtn").onclick = () => { const a = currentForReport(); if (!a.text.trim()) { toast("Nothing to export yet."); return; } download(downloadName(a.title, "md"), auditReportMarkdown(a), "text/markdown"); status("Exported Markdown report"); };
+$("exportJsonBtn").onclick = () => { if (needPro("JSON export")) return; const a = currentForReport(); if (!a.text.trim()) { toast("Nothing to export yet."); return; } download(downloadName(a.title, "json"), auditReportJSON(a), "application/json"); status("Exported JSON report"); };
+function printReport() {
+  if (needPro("Printable PDF report")) return;
+  const a = currentForReport(); if (!a.text.trim()) { toast("Nothing to print yet."); return; }
+  showView("reports"); renderReport();
+  setTimeout(() => window.print(), 150);
+}
+$("printBtn").onclick = printReport;
+
+/* ---------- shortcuts ---------- */
+$("helpBtn").onclick = () => $("helpModal").showModal();
+$("helpModal").addEventListener("click", (e) => { if (e.target.closest("[data-close]")) $("helpModal").close(); });
+document.addEventListener("keydown", (e) => {
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key === "Enter") { e.preventDefault(); showView("audit"); analyze(); }
+  else if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); saveAudit(); }
+  else if (mod && e.key.toLowerCase() === "p") { e.preventDefault(); printReport(); }
+  else if (e.altKey && /^[1-5]$/.test(e.key)) { e.preventDefault(); showView(VIEWS[Number(e.key) - 1]); }
+  else if (e.key === "?" && !/input|textarea|select/i.test(document.activeElement.tagName)) { $("helpModal").showModal(); }
+});
+
+/* ---------- pro gate ---------- */
+function refreshProUI() {
+  document.querySelectorAll("[data-pro-tag]").forEach((t) => { t.hidden = isPro(); });
+  renderAuditResults(); renderLibrary(); renderCase();
+  if (view === "profile") renderProfile();
+  if (view === "reports") renderReport();
+}
+if (window.ClayFolksPro && window.ClayFolksProConfig) {
+  const cfg = window.ClayFolksProConfig;
+  pro = window.ClayFolksPro.init({
+    app: cfg.slug, buyAppUrl: cfg.buyAppUrl, buyAllUrl: cfg.buyAllUrl,
+    mount: "#pro-slot",
+    freeLabel: "Free Tier · core audit tools",
+    onChange: refreshProUI
+  });
 }
 
-init();
+fillForm();
+renderLibrary();
+renderCase();
+showView(VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "audit");
+status("Ready · " + BIASES.length + " bias profiles · " + CASES.length + " case studies");
 
-// ---------- v2 Rapid-Fire, Streak, Export & Theme ----------
-let rapidMode = false;
-let rapidTimer = null;
-let rapidSec = 15;
-
-function stopRapidTimer() {
-  if (rapidTimer) { clearInterval(rapidTimer); rapidTimer = null; }
+if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
 }
-
-function startRapidTimer() {
-  stopRapidTimer();
-  const bar = document.getElementById("rapid-bar");
-  const clock = document.getElementById("rapid-clock");
-  const fill = document.getElementById("rapid-fill");
-  if (!rapidMode || !bar) { if (bar) bar.hidden = true; return; }
-  bar.hidden = false;
-  rapidSec = 15;
-  if (clock) clock.textContent = rapidSec + "s";
-  if (fill) fill.style.width = "100%";
-  rapidTimer = setInterval(() => {
-    rapidSec = Math.max(0, rapidSec - 1);
-    if (clock) clock.textContent = rapidSec + "s";
-    if (fill) fill.style.width = ((rapidSec / 15) * 100).toFixed(1) + "%";
-    if (rapidSec === 0) {
-      stopRapidTimer();
-      showToast("Time's up! Make your gut call now.");
-    }
-  }, 1000);
-}
-
-(function wireV2Enhancements() {
-  try {
-    const t = localStorage.getItem("ba.theme");
-    if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t);
-  } catch {}
-  const themeBtn = document.getElementById("theme-toggle");
-  if (themeBtn) themeBtn.addEventListener("click", () => {
-    const cur = document.documentElement.getAttribute("data-theme");
-    const next = cur === "dark" ? "light" : "dark";
-    document.documentElement.setAttribute("data-theme", next);
-    try { localStorage.setItem("ba.theme", next); } catch {}
-    showToast("Theme: " + next);
-  });
-  const rapidBtn = document.getElementById("rapid-toggle");
-  if (rapidBtn) rapidBtn.addEventListener("click", () => {
-    rapidMode = !rapidMode;
-    rapidBtn.setAttribute("aria-pressed", String(rapidMode));
-    rapidBtn.textContent = rapidMode ? "⚡ Rapid-Fire: On (15s)" : "⚡ Rapid-Fire: Off";
-    if (rapidMode) { startRapidTimer(); showToast("Rapid-Fire Challenge active — 15s per round!"); }
-    else { stopRapidTimer(); const b = document.getElementById("rapid-bar"); if (b) b.hidden = true; showToast("Rapid-Fire off"); }
-  });
-  document.addEventListener("click", (e) => {
-    if (rapidMode && e.target.closest && (e.target.closest("[data-next]") || e.target.closest("[data-round]") || e.target.closest(".round-dot"))) {
-      setTimeout(startRapidTimer, 50);
-    }
-    if (rapidMode && e.target.closest && e.target.closest("[data-option]")) {
-      stopRapidTimer();
-    }
-  });
-  const copyBtn = document.getElementById("copy-profile-btn");
-  if (copyBtn) copyBtn.addEventListener("click", async () => {
-    const p = buildProfile(state.answers, state.scenarios, state.biases);
-    const st = computeStreakStats(state.answers, state.scenarios, state.biases);
-    const txt = summaryText(p) + "\nStreak: " + st.currentStreak + " (Best: " + st.bestStreak + ") · Accuracy: " + st.accuracy + "%";
-    try { await navigator.clipboard.writeText(txt); showToast("Copied Bias Profile summary!"); } catch { showToast("Profile summary ready"); }
-  });
-  const expBtn = document.getElementById("export-profile-btn");
-  if (expBtn) expBtn.addEventListener("click", () => {
-    const p = buildProfile(state.answers, state.scenarios, state.biases);
-    const st = computeStreakStats(state.answers, state.scenarios, state.biases);
-    const blob = new Blob([JSON.stringify({ profile: p, streak: st }, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url; a.download = "bias-arena-profile.json";
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast("Exported Bias Profile JSON");
-  });
-})();

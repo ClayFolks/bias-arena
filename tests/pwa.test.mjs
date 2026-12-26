@@ -98,6 +98,9 @@ test("name credit appears only in manifests, hidden comments, and this test", ()
     "mobile/App.js",
     "tests/pwa.test.mjs",
     "web/js/pro-gate.js",
+    "web/js/library.js",
+    "web/js/cases.js",
+    "web/js/audit-core.js",
   ]);
   const hits = [];
   for (const full of walkFiles(root)) {
